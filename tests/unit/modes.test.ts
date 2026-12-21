@@ -5,6 +5,7 @@ import {
   STORY_WAVES,
   WAVE_DURATION,
   endlessUnlockedKinds,
+  endlessBossScaling,
   enemyScaling,
   getEndlessWave,
   getWaveDef,
@@ -117,5 +118,19 @@ describe('endless mode', () => {
   it('boss arrives every five waves', () => {
     expect(ENDLESS_BOSS_INTERVAL).toBe(125);
     expect(ENDLESS_BOSS_INTERVAL / WAVE_DURATION).toBe(5);
+  });
+
+  it('endless bosses start softer than the story boss and grow with each circle', () => {
+    // Первый босс приходит на 6-й волне (индекс 5) — он должен быть по силам герою ~10–12 уровня
+    const first = endlessBossScaling(1, 5);
+    expect(first.hpMult).toBeLessThan(1);
+    expect(first.damageMult).toBeLessThan(1.2);
+    const second = endlessBossScaling(2, 10);
+    const third = endlessBossScaling(3, 15);
+    expect(second.hpMult).toBeGreaterThan(first.hpMult);
+    expect(third.hpMult).toBeGreaterThan(second.hpMult);
+    expect(second.damageMult).toBeGreaterThan(first.damageMult);
+    expect(third.damageMult).toBeGreaterThan(second.damageMult);
+    expect(first.hpMult).toBeGreaterThan(0.4);
   });
 });
