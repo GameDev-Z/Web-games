@@ -1,0 +1,25 @@
+{
+  "name": "sumrak-roguelike",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "СУМРАК — мультяшный рогалик-выживание до рассвета",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource/nunito": "^5.3.1",
+    "@fontsource/russo-one": "^5.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}
