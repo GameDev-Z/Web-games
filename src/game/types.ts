@@ -239,6 +239,7 @@ export interface BossState {
   summonCooldown: number;
   loop: number;
   enragedShown: boolean;
+  pending: 'burst' | 'charge' | 'summon' | 'spiral' | null;
 }
 
 export interface Enemy {

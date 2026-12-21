@@ -1,6 +1,7 @@
 import { BOSS_BASE_HP, COLORS, ENEMY_KINDS } from './constants';
 import type { AnyEnemyKind, Enemy, EnemyDef, EnemyKind, Vec } from './types';
 import type { Game } from './Game';
+import { updateBossAI } from './bossAI';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  15 враждебных мобов + босс. У каждого — свой ИИ, сила и особенность.
@@ -354,6 +355,7 @@ export function createEnemy(game: Game, def: EnemyDef, id: number, x: number, y:
       summonCooldown: 0,
       loop: game.bossLoop,
       enragedShown: false,
+      pending: null,
     };
   } else if (def.kind === 'ghost') {
     enemy.state = 'visible';
@@ -436,7 +438,8 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
   const speed = enemy.speed * slow;
 
   if (enemy.isBoss) {
-    updateBossIntroFallback(game, enemy, dt, ang, d);
+    updateBossAI(game, enemy, dt);
+    clampEnemyToArena(game, enemy);
     return;
   }
 
