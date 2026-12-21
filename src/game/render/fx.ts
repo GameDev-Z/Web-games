@@ -33,7 +33,8 @@ export class FxSystem {
 
   constructor(private readonly rng: RNG) {}
 
-  burst(x: number, y: number, opts: BurstOptions): void {
+  burst(x: number, y: number, optsOrCount: BurstOptions | number, maybeOpts?: BurstOptions): void {
+    const opts: BurstOptions = typeof optsOrCount === 'number' ? { ...(maybeOpts ?? { colors: ['#ffffff'] }), count: optsOrCount } : optsOrCount;
     const count = opts.count ?? 8;
     const colors = opts.colors.length ? opts.colors : ['#ffffff'];
     const shape = opts.shape ?? 'dot';

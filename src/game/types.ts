@@ -58,7 +58,8 @@ export type ProjectileKind =
   | 'iceshard'
   | 'hex'
   | 'orb'
-  | 'boss_orb';
+  | 'boss_orb'
+  | 'meteor';
 
 export type ProjectileTeam = 'player' | 'enemy';
 

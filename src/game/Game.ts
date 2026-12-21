@@ -1,11 +1,64 @@
-import { ARENA_CX, ARENA_CY, COLORS, FIXED_DT, MAX_FRAME_DT } from './constants';
+import {
+  ARENA_CX,
+  ARENA_CY,
+  ATTR_MAX,
+  BOSS_BASE_HP,
+  COLORS,
+  ENDLESS_BOSS_INTERVAL,
+  FIXED_DT,
+  LEVEL_CAP,
+  MAX_FRAME_DT,
+  PLAY_MAX_X,
+  PLAY_MAX_Y,
+  PLAY_MIN_X,
+  PLAY_MIN_Y,
+  STORY_BOSS_TIME,
+  STORY_WAVE_COUNT,
+  WAVE_DURATION,
+} from './constants';
 import { Camera } from './camera';
+import { getHero } from './heroes';
 import { Input } from './input';
 import { FxSystem } from './render/fx';
 import { BackgroundRenderer } from './render/background';
-import { Ctx, fillCircle, glow } from './render/primitives';
-import { RNG } from './rng';
-import type { GameEvents, GameState } from './types';
+import { drawHeroArt } from './render/heroArt';
+import {
+  Ctx,
+  circlePath,
+  drawStar,
+  fillCircle,
+  fillEllipse,
+  fillRoundRect,
+  glow,
+  groundShadow,
+  highlight,
+  inkLine,
+} from './render/primitives';
+import { angleDiff, clamp, lerp, RNG } from './rng';
+import { deriveStats, getNewlyUnlockedAbilities, getUnlockedAbilityIds, rollLevelUpChoices, xpRequired, allAttrsMaxed } from './upgrades';
+import type {
+  AnyEnemyKind,
+  AttrId,
+  BossSpawnPayload,
+  DelayedBlast,
+  DerivedStats,
+  Enemy,
+  FloatingText,
+  GameEvents,
+  GameState,
+  HeroDef,
+  HeroId,
+  LevelUpPayload,
+  ModeId,
+  Pickup,
+  PlayerState,
+  Projectile,
+  ProjectileKind,
+  RunOptions,
+  RunStats,
+  Vec,
+} from './types';
+import { getEnemyDef, createEnemy, updateEnemyAI } from './enemies';
 
 interface Firefly {
   x: number;
@@ -20,22 +73,84 @@ interface Firefly {
   baseY: number;
 }
 
+interface WaveStatus {
+  index: number;
+  name: string;
+  subtitle: string;
+  totalWaves: number | null;
+}
+
 type Listener<K extends keyof GameEvents> = (payload: GameEvents[K]) => void;
 
+export interface DamageOptions {
+  source?: Projectile['source'] | 'ability' | 'shatter' | 'contact' | 'blast';
+  crit?: boolean;
+  slowFactor?: number;
+  slowDuration?: number;
+  stunDuration?: number;
+  knockback?: number;
+  allowSplash?: boolean;
+  splashOnHit?: boolean;
+  silent?: boolean;
+  color?: string;
+  size?: number;
+  fromX?: number;
+  fromY?: number;
+}
+
 /**
- * Ядро игры: канвас, игровой цикл с фиксированным шагом, камера, ввод,
- * рендер фона и эффектов. Игровые системы подключаются в следующих ветках.
+ * Ядро игры: игровой цикл, герой, снаряды, урон, способности,
+ * волны, босс, повышение уровня и отрисовка мира.
  */
 export class Game {
   readonly ctx: Ctx;
   readonly camera = new Camera();
+  readonly input: Input;
   readonly fx: FxSystem;
   readonly background: BackgroundRenderer;
   readonly rng = new RNG(20260214);
 
   state: GameState = 'idle';
-  input: Input;
   renderTime = 0;
+
+  // ── Данные забега ──────────────────────────────────────────────────────────
+  hero!: HeroDef;
+  player!: PlayerState;
+  stats!: DerivedStats;
+  mode: ModeId = 'story';
+  time = 0;
+  kills = 0;
+  damageDealt = 0;
+  damageTaken = 0;
+  bossKills = 0;
+  score = 0;
+  waveIndex = 0;
+  waveStatus: WaveStatus = { index: 0, name: '', subtitle: '', totalWaves: STORY_WAVE_COUNT };
+  bossName = 'Пожиратель Сумрака';
+  bossSpawned = false;
+  bossLoop = 0;
+  levelUpChoices: AttrId[] = [];
+
+  enemies: Enemy[] = [];
+  boss: Enemy | null = null;
+  projectiles: Projectile[] = [];
+  pickups: Pickup[] = [];
+  hazards: DelayedBlast[] = [];
+  blasts: DelayedBlast[] = [];
+
+  // ── Внутреннее состояние ───────────────────────────────────────────────────
+  protected nextId = 1;
+  protected shake = 0;
+  protected shakeTime = 0;
+  protected screenFlashColor = '#ffffff';
+  protected screenFlashAlpha = 0;
+  protected dashCooldownBase = 2.2;
+  protected spawnEnergy = 0;
+  protected bossAddsTimer = 0;
+  protected endlessBossTimer = ENDLESS_BOSS_INTERVAL;
+  protected waveAnnouncementIndex = -1;
+  protected eventLog: string[] = [];
+  protected debugMode = false;
 
   private dpr = 1;
   private cssW = 1280;
@@ -46,6 +161,7 @@ export class Game {
   private running = false;
   private fireflies: Firefly[] = [];
   private listeners: { [K in keyof GameEvents]?: Set<Listener<K>> } = {};
+  private dustTimer = 0;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -77,7 +193,12 @@ export class Game {
   protected emit<K extends keyof GameEvents>(event: K, payload: GameEvents[K]): void {
     const set = this.listeners[event] as Set<Listener<K>> | undefined;
     if (!set) return;
-    for (const listener of set) listener(payload);
+    for (const listener of [...set]) listener(payload);
+  }
+
+  protected pushLog(message: string): void {
+    this.eventLog.push(message);
+    if (this.eventLog.length > 40) this.eventLog.shift();
   }
 
   // ── Жизненный цикл ─────────────────────────────────────────────────────────
@@ -107,25 +228,20 @@ export class Game {
       steps++;
     }
     if (steps === 5) this.accumulator = 0;
-    this.input.endFrame();
+    // Разовые нажатия очищаем только после шага симуляции, иначе при 60 Гц
+    // нажатие может потеряться в кадре, где accumulator ещё не набрал FIXED_DT.
+    if (steps > 0) this.input.endFrame();
     this.render();
     this.rafId = requestAnimationFrame(this.frame);
   };
 
-  /** Один шаг симуляции. В базовой ветке обновляются только эффекты. */
   protected step(dt: number): void {
-    this.fx.update(dt);
-  }
-
-  /** Отрисовка кадра. */
-  protected render(): void {
-    const ctx = this.ctx;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.clearRect(0, 0, this.cssW, this.cssH);
-    if (this.state === 'idle') {
-      this.renderAttract(ctx);
-    } else {
-      this.renderAttract(ctx);
+    if (this.state === 'running') {
+      this.updateRun(dt);
+      this.fx.update(dt);
+    } else if ((this.state === 'victory' || this.state === 'defeat') && !this.debugMode) {
+      // На экране итогов частицы продолжают жить, но мир заморожен
+      this.fx.update(dt * 0.6);
     }
   }
 
@@ -140,6 +256,2067 @@ export class Game {
     this.canvas.height = Math.round(h * this.dpr);
     this.camera.resize(w, h);
   };
+
+  get viewport(): { width: number; height: number; dpr: number } {
+    return { width: this.cssW, height: this.cssH, dpr: this.dpr };
+  }
+
+  // ── Запуск забега ──────────────────────────────────────────────────────────
+
+  startRun(options: RunOptions): void {
+    const hero = getHero(options.heroId);
+    const attrs = { ...hero.startAttrs };
+    const stats = deriveStats(hero, attrs);
+    this.rng.reseed(options.seed ?? ((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0));
+
+    this.hero = hero;
+    this.mode = options.mode;
+    this.stats = stats;
+    this.time = 0;
+    this.kills = 0;
+    this.damageDealt = 0;
+    this.damageTaken = 0;
+    this.bossKills = 0;
+    this.score = 0;
+    this.waveIndex = 0;
+    this.waveStatus = { index: 0, name: '', subtitle: '', totalWaves: options.mode === 'story' ? STORY_WAVE_COUNT : null };
+    this.boss = null;
+    this.bossSpawned = false;
+    this.bossLoop = 0;
+    this.bossName = 'Пожиратель Сумрака';
+    this.levelUpChoices = [];
+    this.enemies = [];
+    this.projectiles = [];
+    this.pickups = [];
+    this.hazards = [];
+    this.blasts = [];
+    this.nextId = 1;
+    this.shake = 0;
+    this.shakeTime = 0;
+    this.screenFlashAlpha = 0;
+    this.spawnEnergy = 0;
+    this.bossAddsTimer = 0;
+    this.endlessBossTimer = ENDLESS_BOSS_INTERVAL;
+    this.waveAnnouncementIndex = -1;
+    this.eventLog = [];
+    this.debugMode = false;
+    this.dustTimer = 0;
+
+    this.player = {
+      heroId: hero.id,
+      x: ARENA_CX,
+      y: ARENA_CY,
+      radius: 20,
+      hp: stats.maxHp,
+      level: 1,
+      xp: 0,
+      xpToNext: xpRequired(1),
+      pendingLevelUps: 0,
+      attrs,
+      facing: 0,
+      aim: 0,
+      attackTimer: 0.15,
+      dashCharges: stats.dashCharge ? 2 : 1,
+      maxDashCharges: stats.dashCharge ? 2 : 1,
+      dashRecharge: 0,
+      dashTime: 0,
+      dashDirX: 1,
+      dashDirY: 0,
+      invuln: 1.6,
+      hitFlash: 0,
+      attackCounter: 0,
+      starfallTimer: 2.2,
+      eclipseTimer: 4.5,
+      auraTimer: 0.3,
+      phoenixUsed: false,
+      animTime: 0,
+      moving: false,
+      slowUntil: 0,
+      slowFactor: 1,
+      pickupFlash: 0,
+      castFlash: 0,
+    };
+
+    this.fx.clear();
+    this.camera.snapTo(this.player.x, this.player.y);
+    this.input.reset();
+    this.setState('running');
+    this.onRunStarted();
+  }
+
+  /** Хук: инициализация волн/директора (переопределяется в режимах). */
+  protected onRunStarted(): void {
+    this.enterWave(0);
+  }
+
+  setState(state: GameState): void {
+    if (this.state === state) return;
+    this.state = state;
+    this.emit('stateChanged', state);
+  }
+
+  // ── Пауза и выбор атрибута ─────────────────────────────────────────────────
+
+  togglePause(): void {
+    if (this.state === 'running') {
+      this.setState('paused');
+    } else if (this.state === 'paused') {
+      this.setState('running');
+    }
+  }
+
+  pause(): void {
+    if (this.state === 'running') this.setState('paused');
+  }
+
+  resume(): void {
+    if (this.state === 'paused') this.setState('running');
+  }
+
+  private openLevelUp(): void {
+    this.levelUpChoices = rollLevelUpChoices(this.player.attrs, this.rng);
+    if (this.levelUpChoices.length === 0) {
+      this.player.pendingLevelUps = 0;
+      return;
+    }
+    this.setState('levelup');
+    this.emit('levelup', { level: this.player.level, choices: [...this.levelUpChoices] });
+  }
+
+  /** Применяет выбранный атрибут, открывает пороговые способности и продолжает забег. */
+  chooseAttribute(attr: AttrId): void {
+    if (this.state !== 'levelup') return;
+    if (!this.levelUpChoices.includes(attr)) return;
+    const p = this.player;
+    if (p.attrs[attr] >= ATTR_MAX) return;
+
+    const prevStats = this.stats;
+    const prevAbilities = new Set(getUnlockedAbilityIds(p.attrs));
+    const oldValue = p.attrs[attr];
+    p.attrs = { ...p.attrs, [attr]: oldValue + 1 };
+    const nextStats = deriveStats(this.hero, p.attrs);
+    const hpGain = nextStats.maxHp - prevStats.maxHp;
+    if (hpGain > 0) p.hp += hpGain;
+    p.hp = clamp(p.hp, 1, nextStats.maxHp);
+    this.stats = nextStats;
+    p.maxDashCharges = nextStats.dashCharge ? 2 : 1;
+    if (!prevStats.dashCharge && nextStats.dashCharge) p.dashCharges = p.maxDashCharges;
+    p.dashCharges = Math.min(p.dashCharges, p.maxDashCharges);
+
+    const newly = getNewlyUnlockedAbilities(attr, oldValue, oldValue + 1);
+    for (const ability of newly) {
+      if (prevAbilities.has(ability.id)) continue;
+      if (ability.id === 'second_wind') {
+        p.hp = Math.min(nextStats.maxHp, p.hp + nextStats.maxHp * 0.25);
+        this.fx.ring(p.x, p.y, 110, 0.55, '#8fe07a', 7);
+        this.fx.burst(p.x, p.y, 22, { colors: ['#8fe07a', '#fff4d6', '#5fe3c0'], speedMin: 50, speedMax: 190, shape: 'leaf', count: 22 });
+        this.fx.floater(p.x, p.y - 62, '+25% HP', '#8fe07a', 23, true);
+      } else if (ability.id === 'starfall') {
+        p.starfallTimer = 1.2;
+      } else if (ability.id === 'eclipse') {
+        p.eclipseTimer = 2.0;
+      } else if (ability.id === 'thorn_armor') {
+        p.auraTimer = 0.2;
+      } else if (ability.id === 'phantom_step') {
+        this.fx.ring(p.x, p.y, 140, 0.6, '#b6f5ff', 6);
+      }
+      this.pushLog(`Способность открыта: ${ability.name}`);
+      this.emit('ability', { ability });
+    }
+
+    p.pendingLevelUps = Math.max(0, p.pendingLevelUps - 1);
+    if (p.pendingLevelUps > 0) {
+      this.openLevelUp();
+      this.emit('levelupResolved', { level: p.level, remaining: p.pendingLevelUps });
+    } else {
+      this.levelUpChoices = [];
+      this.setState('running');
+      this.emit('levelupResolved', { level: p.level, remaining: 0 });
+    }
+  }
+
+  // ── Основной шаг симуляции ─────────────────────────────────────────────────
+
+  protected updateRun(dt: number): void {
+    this.time += dt;
+    const p = this.player;
+    p.animTime += dt;
+    p.invuln = Math.max(0, p.invuln - dt);
+    p.hitFlash = Math.max(0, p.hitFlash - dt * 1.6);
+    p.pickupFlash = Math.max(0, p.pickupFlash - dt);
+    p.castFlash = Math.max(0, p.castFlash - dt);
+    this.shakeTime = Math.max(0, this.shakeTime - dt);
+    if (this.shakeTime === 0) this.shake = 0;
+    this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - dt * 2.2);
+
+    this.updateDirector(dt);
+    this.updatePlayer(dt);
+    this.updateAbilities(dt);
+    this.updateEnemies(dt);
+    this.updateProjectiles(dt);
+    this.updateBlasts(dt);
+    this.updatePickups(dt);
+
+    // Регенерация
+    if (p.hp > 0 && p.hp < this.stats.maxHp) {
+      p.hp = Math.min(this.stats.maxHp, p.hp + this.stats.regen * dt);
+    }
+
+    // Убираем мёртвых врагов
+    if (this.enemies.some((e) => e.hp <= 0)) {
+      this.enemies = this.enemies.filter((e) => e.hp > 0);
+    }
+    this.resolveSeparation();
+
+    this.camera.follow(p.x, p.y, dt);
+  }
+
+  // ── Игрок ──────────────────────────────────────────────────────────────────
+
+  private updatePlayer(dt: number): void {
+    const p = this.player;
+    const hero = this.hero;
+    const stats = this.stats;
+    const axis = this.input.getAxis();
+    const isMoving = Math.hypot(axis.x, axis.y) > 0.08;
+    p.moving = isMoving && p.dashTime <= 0;
+
+    // Рывок
+    if (this.input.consumePress('Space') && p.dashCharges > 0 && p.dashTime <= 0 && p.hp > 0) {
+      this.startDash(axis.x, axis.y);
+    }
+
+    if (p.dashTime > 0) {
+      p.dashTime -= dt;
+      const dashSpeed = stats.moveSpeed * 3.5;
+      p.x += p.dashDirX * dashSpeed * dt;
+      p.y += p.dashDirY * dashSpeed * dt;
+      p.invuln = Math.max(p.invuln, 0.12);
+      if (this.rng.chance(0.6)) {
+        this.fx.burst(p.x, p.y + 18, 1, {
+          colors: [hero.colors.accent, '#ffffff'],
+          speedMin: 10,
+          speedMax: 40,
+          sizeMin: 4,
+          sizeMax: 8,
+          lifeMin: 0.2,
+          lifeMax: 0.35,
+          shape: 'dot',
+          radius: 8,
+        });
+      }
+    } else {
+      let speed = stats.moveSpeed;
+      if (this.time < p.slowUntil) speed *= p.slowFactor;
+      p.x += axis.x * speed * dt;
+      p.y += axis.y * speed * dt;
+      if (isMoving) {
+        if (Math.abs(axis.x) > 0.15) p.facing = axis.x > 0 ? 0 : Math.PI;
+        if (p.animTime > 0 && this.dustTimer <= 0) {
+          this.dustTimer = 0.11;
+          this.fx.burst(p.x - axis.x * 14, p.y + 28, 1, {
+            colors: ['#7fb99c', '#c7d8a8'],
+            speedMin: 8,
+            speedMax: 28,
+            sizeMin: 3,
+            sizeMax: 5.5,
+            lifeMin: 0.25,
+            lifeMax: 0.45,
+            shape: 'dot',
+            radius: 4,
+          });
+        }
+      }
+    }
+    this.dustTimer -= dt;
+    p.x = clamp(p.x, PLAY_MIN_X, PLAY_MAX_X);
+    p.y = clamp(p.y, PLAY_MIN_Y, PLAY_MAX_Y);
+
+    // Перезарядка рывка
+    if (p.dashCharges < p.maxDashCharges) {
+      if (p.dashRecharge <= 0) {
+        p.dashRecharge = this.dashCooldownBase * (stats.dashCharge ? 0.75 : 1);
+      }
+      p.dashRecharge -= dt;
+      if (p.dashRecharge <= 0) {
+        p.dashCharges++;
+        p.dashRecharge = p.dashCharges < p.maxDashCharges ? this.dashCooldownBase * (stats.dashCharge ? 0.75 : 1) : 0;
+      }
+    } else {
+      p.dashRecharge = 0;
+    }
+
+    // Автоприцел и атака
+    const target = this.findNearestEnemy(p.x, p.y, this.getAttackSeekRange());
+    if (target) {
+      p.aim = Math.atan2(target.y - p.y, target.x - p.x);
+    } else if (isMoving) {
+      p.aim = Math.atan2(axis.y, axis.x);
+    }
+
+    p.attackTimer = Math.max(0, p.attackTimer - dt);
+    if (p.attackTimer <= 0) {
+      const canAttack = target !== null || this.canAttackWithoutTarget();
+      if (canAttack) {
+        this.performAttack(target);
+      }
+    }
+  }
+
+  private canAttackWithoutTarget(): boolean {
+    return this.hero.attackType === 'bolt' || this.hero.attackType === 'shard' || this.hero.attackType === 'slash';
+  }
+
+  private getAttackSeekRange(): number {
+    switch (this.hero.attackType) {
+      case 'chain':
+        return this.hero.chainRange ?? 520;
+      case 'bomb':
+        return 640;
+      case 'slash':
+        return 420;
+      default:
+        return 700;
+    }
+  }
+
+  private startDash(axisX: number, axisY: number): void {
+    const p = this.player;
+    const stats = this.stats;
+    let dx = axisX;
+    let dy = axisY;
+    if (Math.hypot(dx, dy) < 0.1) {
+      dx = Math.cos(p.aim);
+      dy = Math.sin(p.aim);
+    }
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len;
+    dy /= len;
+    p.dashDirX = dx;
+    p.dashDirY = dy;
+    p.dashTime = 0.17;
+    p.dashCharges--;
+    if (p.dashRecharge <= 0) {
+      p.dashRecharge = this.dashCooldownBase * (stats.dashCharge ? 0.75 : 1);
+    }
+    p.invuln = Math.max(p.invuln, 0.3);
+    this.fx.ring(p.x, p.y, 52, 0.28, this.hero.colors.accent, 5);
+    this.fx.burst(p.x, p.y + 16, 9, {
+      colors: [this.hero.colors.accent, '#ffffff', '#b6f5ff'],
+      speedMin: 40,
+      speedMax: 140,
+      sizeMin: 4,
+      sizeMax: 7,
+      lifeMin: 0.2,
+      lifeMax: 0.4,
+      shape: 'dot',
+      radius: 12,
+      angle: Math.atan2(-dy, -dx),
+      spread: 1.2,
+    });
+    if (stats.phantomStep) {
+      p.invuln = Math.max(p.invuln, 0.95);
+      const dmg = (25 + 2.5 * p.attrs.agility) * stats.abilityMult;
+      const radius = 92 * stats.areaMult;
+      const endX = clamp(p.x + dx * 135, PLAY_MIN_X, PLAY_MAX_X);
+      const endY = clamp(p.y + dy * 135, PLAY_MIN_Y, PLAY_MAX_Y);
+      this.blasts.push({
+        id: this.nextId++,
+        source: 'phantom',
+        x: endX,
+        y: endY,
+        radius,
+        delay: 0.16,
+        maxDelay: 0.16,
+        damage: dmg,
+        color: '#b6f5ff',
+        fromHero: true,
+      });
+      this.fx.ring(endX, endY, radius, 0.35, '#b6f5ff', 5);
+    }
+  }
+
+  private attackRate(): number {
+    const p = this.player;
+    let rate = this.stats.attackSpeedMult;
+    if (this.hero.id === 'klyk') {
+      // Азарт: чем меньше HP, тем выше темп атак (до +35%)
+      const missing = 1 - clamp(p.hp / this.stats.maxHp, 0, 1);
+      rate *= 1 + 0.35 * missing;
+    }
+    return rate;
+  }
+
+  private performAttack(target: Enemy | null): void {
+    const p = this.player;
+    const hero = this.hero;
+    const stats = this.stats;
+    const baseDamage = hero.attackDamage * stats.damageMult;
+    const targetAngle = target ? Math.atan2(target.y - p.y, target.x - p.x) : p.aim;
+    p.aim = targetAngle;
+    p.castFlash = 0.22;
+    p.attackCounter++;
+
+    switch (hero.attackType) {
+      case 'bolt': {
+        const count = 1 + (stats.doubleShot ? 1 : 0);
+        for (let i = 0; i < count; i++) {
+          const angle = targetAngle + (count > 1 ? (i - (count - 1) / 2) * 0.12 : 0);
+          const crit = this.rng.chance(hero.critChance ?? 0);
+          this.spawnPlayerProjectile({
+            kind: 'bolt',
+            x: p.x + Math.cos(angle) * 24,
+            y: p.y + Math.sin(angle) * 24 - 4,
+            vx: Math.cos(angle) * (hero.projectileSpeed ?? 640),
+            vy: Math.sin(angle) * (hero.projectileSpeed ?? 640),
+            radius: 8,
+            damage: baseDamage * (crit ? 2 : 1),
+            crit,
+            pierce: stats.heavyShot ? 1 : 0,
+            knockback: 95 * (stats.heavyShot ? 1.8 : 1),
+            splashOnHit: stats.shatter,
+            color: crit ? '#ffe27a' : '#ffd15c',
+            life: 1.15,
+            fromHero: true,
+            source: 'weapon',
+          });
+        }
+        this.fx.burst(p.x + Math.cos(targetAngle) * 32, p.y + Math.sin(targetAngle) * 32 - 4, 4, {
+          colors: ['#ffe27a', '#5fe3c0', '#ffffff'],
+          speedMin: 30,
+          speedMax: 110,
+          sizeMin: 2.5,
+          sizeMax: 5,
+          lifeMin: 0.12,
+          lifeMax: 0.25,
+          shape: 'spark',
+          angle: targetAngle,
+          spread: 0.8,
+        });
+        break;
+      }
+      case 'shard': {
+        const count = 3 + (stats.doubleShot ? 1 : 0);
+        const spread = 0.19;
+        for (let i = 0; i < count; i++) {
+          const angle = targetAngle + (i - (count - 1) / 2) * spread;
+          this.spawnPlayerProjectile({
+            kind: 'shard',
+            x: p.x + Math.cos(angle) * 22,
+            y: p.y + Math.sin(angle) * 22 - 4,
+            vx: Math.cos(angle) * (hero.projectileSpeed ?? 580),
+            vy: Math.sin(angle) * (hero.projectileSpeed ?? 580),
+            radius: 7,
+            damage: baseDamage,
+            pierce: stats.heavyShot ? 1 : 0,
+            knockback: 40 * (stats.heavyShot ? 1.8 : 1),
+            slowFactor: 0.7,
+            slowDuration: 1.3,
+            splashOnHit: stats.shatter,
+            color: '#9fe9ff',
+            life: 0.95,
+            fromHero: true,
+            source: 'weapon',
+          });
+        }
+        this.fx.burst(p.x + Math.cos(targetAngle) * 28, p.y + Math.sin(targetAngle) * 28 - 4, 5, {
+          colors: ['#c9f5ff', '#8fdcff', '#ffffff'],
+          speedMin: 30,
+          speedMax: 120,
+          sizeMin: 2.5,
+          sizeMax: 5,
+          lifeMin: 0.15,
+          lifeMax: 0.3,
+          shape: 'star',
+          angle: targetAngle,
+          spread: 0.9,
+        });
+        break;
+      }
+      case 'bomb': {
+        const count = 1 + (stats.doubleShot ? 1 : 0);
+        const nearest = this.getNearestEnemies(p.x, p.y, 10);
+        const blastRadius = (hero.bombRadius ?? 82) * stats.areaMult * (hero.id === 'bum' ? 1.15 : 1);
+        for (let i = 0; i < count; i++) {
+          const tgt = nearest[i] ?? nearest[0];
+          if (!tgt && i > 0) break;
+          let tx = tgt ? tgt.x : p.x + Math.cos(targetAngle) * 240;
+          let ty = tgt ? tgt.y : p.y + Math.sin(targetAngle) * 240;
+          if (i > 0 && nearest.length <= 1) {
+            const off = this.rng.angle();
+            tx += Math.cos(off) * 64;
+            ty += Math.sin(off) * 64;
+          }
+          tx = clamp(tx, PLAY_MIN_X, PLAY_MAX_X);
+          ty = clamp(ty, PLAY_MIN_Y, PLAY_MAX_Y);
+          const dur = hero.bombFlightTime ?? 0.46;
+          this.projectiles.push({
+            id: this.nextId++,
+            team: 'player',
+            kind: 'bomb',
+            x: p.x,
+            y: p.y - 6,
+            vx: 0,
+            vy: 0,
+            radius: blastRadius,
+            damage: baseDamage,
+            life: dur + 0.05,
+            maxLife: dur + 0.05,
+            color: '#ff8a3d',
+            pierce: 0,
+            bounce: 0,
+            hitIds: new Set<number>(),
+            crit: false,
+            fromHero: true,
+            knockback: 130 * (stats.heavyShot ? 1.8 : 1),
+            splashOnHit: false,
+            seed: this.rng.angle(),
+            source: 'weapon',
+            lob: { sx: p.x, sy: p.y - 6, tx, ty, t: 0, dur, arc: 110 },
+          });
+        }
+        this.fx.ring(p.x, p.y, 36, 0.2, '#ffd15c', 4);
+        break;
+      }
+      case 'slash': {
+        const arcs = 1 + (stats.doubleShot ? 1 : 0);
+        const range = (hero.meleeRange ?? 86) * stats.areaMult;
+        const arc = hero.meleeArc ?? 2.0;
+        let totalDealt = 0;
+        for (let i = 0; i < arcs; i++) {
+          const offset = arcs === 1 ? 0 : i === 0 ? -0.38 : 0.38;
+          const angle = targetAngle + offset;
+          this.fx.slash(p.x, p.y - 6, angle, range, arc, hero.colors.secondary, i % 2 === 0 ? 1 : -1, 0.24);
+          for (const enemy of this.enemies) {
+            if (enemy.hp <= 0) continue;
+            const d = Math.hypot(enemy.x - p.x, enemy.y - p.y);
+            if (d > range + enemy.radius) continue;
+            const a = Math.atan2(enemy.y - p.y, enemy.x - p.x);
+            if (Math.abs(angleDiff(angle, a)) > arc / 2 && d > enemy.radius) continue;
+            totalDealt += this.damageEnemy(enemy, baseDamage, p.x, p.y, {
+              source: 'weapon',
+              knockback: 150 * (stats.heavyShot ? 1.8 : 1),
+              allowSplash: stats.shatter,
+              splashOnHit: stats.shatter,
+            });
+          }
+        }
+        if (totalDealt > 0 && hero.id === 'klyk') {
+          p.hp = Math.min(this.stats.maxHp, p.hp + totalDealt * 0.1);
+        }
+        this.addShake(2.2, 0.1);
+        break;
+      }
+      case 'chain': {
+        let current = this.findNearestEnemy(p.x, p.y, hero.chainRange ?? 520);
+        if (!current && !target) break;
+        current = current ?? target;
+        const jumps = (hero.chainJumps ?? 2) + (stats.doubleShot ? 1 : 0) + 1; // +1 — пассивка Мольфара
+        const falloff = hero.chainFalloff ?? 0.72;
+        const hit = new Set<number>();
+        let dmg = baseDamage;
+        let fxX = p.x + Math.cos(p.aim) * 30;
+        let fxY = p.y + Math.sin(p.aim) * 30 - 12;
+        for (let step = 0; step <= jumps && current; step++) {
+          hit.add(current.id);
+          this.fx.lightning(fxX, fxY, current.x, current.y - 6, '#ffe27a', 5.5, 0.2);
+          this.fx.lightning(fxX, fxY, current.x, current.y - 6, '#8fe9ff', 2.5, 0.16);
+          const stun = this.rng.chance(0.25) ? 0.5 : 0;
+          this.damageEnemy(current, dmg, fxX, fxY, {
+            source: 'weapon',
+            stunDuration: stun,
+            allowSplash: stats.shatter,
+            splashOnHit: stats.shatter,
+            knockback: 25,
+            color: '#ffe27a',
+          });
+          fxX = current.x;
+          fxY = current.y - 6;
+          dmg *= falloff;
+          current = this.findNearestEnemy(fxX, fxY, hero.chainJumpRange ?? 220, hit);
+        }
+        this.addShake(2.5, 0.12);
+        break;
+      }
+    }
+
+    // Веер клинков (Ловкость 6): каждый 5-й залп
+    if (stats.bladestorm && p.attackCounter % 5 === 0) {
+      for (let i = 0; i < 6; i++) {
+        const angle = targetAngle + (i / 6) * Math.PI * 2 + 0.25;
+        this.spawnPlayerProjectile({
+          kind: 'blade',
+          x: p.x + Math.cos(angle) * 20,
+          y: p.y + Math.sin(angle) * 20 - 4,
+          vx: Math.cos(angle) * 500,
+          vy: Math.sin(angle) * 500,
+          radius: 9,
+          damage: baseDamage * 0.45,
+          pierce: stats.heavyShot ? 1 : 0,
+          knockback: 70,
+          splashOnHit: stats.shatter,
+          color: hero.colors.accent,
+          life: 0.85,
+          fromHero: true,
+          source: 'bladestorm',
+        });
+      }
+      this.fx.ring(p.x, p.y, 84 * stats.areaMult, 0.32, hero.colors.accent, 5);
+    }
+
+    p.attackTimer = Math.max(0.1, hero.attackInterval / Math.max(0.25, this.attackRate()));
+  }
+
+  protected spawnPlayerProjectile(opts: {
+    kind: ProjectileKind;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    radius: number;
+    damage: number;
+    life: number;
+    color: string;
+    pierce?: number;
+    bounce?: number;
+    crit?: boolean;
+    knockback?: number;
+    slowFactor?: number;
+    slowDuration?: number;
+    stunDuration?: number;
+    splashOnHit?: boolean;
+    fromHero?: boolean;
+    source?: Projectile['source'];
+  }): Projectile {
+    const pr: Projectile = {
+      id: this.nextId++,
+      team: 'player',
+      kind: opts.kind,
+      x: opts.x,
+      y: opts.y,
+      vx: opts.vx,
+      vy: opts.vy,
+      radius: opts.radius,
+      damage: opts.damage,
+      life: opts.life,
+      maxLife: opts.life,
+      color: opts.color,
+      pierce: opts.pierce ?? 0,
+      bounce: opts.bounce ?? 0,
+      hitIds: new Set<number>(),
+      crit: opts.crit ?? false,
+      fromHero: opts.fromHero ?? true,
+      knockback: opts.knockback ?? 0,
+      slowFactor: opts.slowFactor,
+      slowDuration: opts.slowDuration,
+      stunDuration: opts.stunDuration,
+      splashOnHit: opts.splashOnHit,
+      seed: this.rng.angle(),
+      source: opts.source ?? 'weapon',
+    };
+    this.projectiles.push(pr);
+    return pr;
+  }
+
+  protected spawnEnemyProjectile(opts: {
+    kind: ProjectileKind;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    radius?: number;
+    damage: number;
+    life?: number;
+    color: string;
+    slowFactor?: number;
+    slowDuration?: number;
+    homing?: number;
+    wobble?: number;
+  }): Projectile {
+    const pr: Projectile = {
+      id: this.nextId++,
+      team: 'enemy',
+      kind: opts.kind,
+      x: opts.x,
+      y: opts.y,
+      vx: opts.vx,
+      vy: opts.vy,
+      radius: opts.radius ?? 8,
+      damage: opts.damage,
+      life: opts.life ?? 5,
+      maxLife: opts.life ?? 5,
+      color: opts.color,
+      pierce: 0,
+      bounce: 0,
+      hitIds: new Set<number>(),
+      crit: false,
+      fromHero: false,
+      knockback: 0,
+      slowFactor: opts.slowFactor,
+      slowDuration: opts.slowDuration,
+      homing: opts.homing,
+      wobble: opts.wobble,
+      seed: this.rng.angle(),
+    };
+    this.projectiles.push(pr);
+    return pr;
+  }
+
+  // ── Способности на порогах атрибутов ───────────────────────────────────────
+
+  private updateAbilities(dt: number): void {
+    const p = this.player;
+    const stats = this.stats;
+    const arcana = p.attrs.arcana;
+    const vitality = p.attrs.vitality;
+
+    // Терновый панцирь (Живучесть 6)
+    if (stats.thornArmor) {
+      p.auraTimer -= dt;
+      if (p.auraTimer <= 0) {
+        p.auraTimer = 0.5;
+        const radius = 94 * stats.areaMult;
+        const dmg = (8 + 1.7 * vitality) * stats.abilityMult;
+        const nearby = this.enemies.filter((e) => e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= radius + e.radius);
+        if (nearby.length > 0) {
+          this.fx.ring(p.x, p.y + 4, radius, 0.4, '#8fe07a', 4, false, radius * 0.7);
+          this.fx.burst(p.x, p.y, 8, {
+            colors: ['#8fe07a', '#d7ff9e', '#5fe3c0'],
+            speedMin: 60,
+            speedMax: 180,
+            sizeMin: 3,
+            sizeMax: 6,
+            lifeMin: 0.25,
+            lifeMax: 0.5,
+            shape: 'leaf',
+            radius,
+          });
+          for (const enemy of nearby) {
+            this.damageEnemy(enemy, dmg, p.x, p.y, { source: 'ability', allowSplash: false, knockback: 20, color: '#b9ef5a', size: 17 });
+          }
+        }
+      }
+    }
+
+    // Звёздный дождь (Магия 6)
+    if (stats.starfall) {
+      p.starfallTimer -= dt;
+      if (p.starfallTimer <= 0) {
+        const target = this.pickMeteorTarget();
+        if (target) {
+          p.starfallTimer = 4.5;
+          const radius = 95 * stats.areaMult;
+          const dmg = (26 + 3 * arcana) * stats.abilityMult;
+          const tx = target.x;
+          const ty = target.y;
+          this.blasts.push({
+            id: this.nextId++,
+            source: 'meteor',
+            x: tx,
+            y: ty,
+            radius,
+            delay: 0.72,
+            maxDelay: 0.72,
+            damage: dmg,
+            color: '#ffe27a',
+            fromHero: true,
+          });
+          // Падающая звезда (визуальный снаряд)
+          const angle = this.rng.angle();
+          const sx = tx + Math.cos(angle) * 360;
+          const sy = ty - 420;
+          this.projectiles.push({
+            id: this.nextId++,
+            team: 'player',
+            kind: 'meteor',
+            x: sx,
+            y: sy,
+            vx: 0,
+            vy: 0,
+            radius: 14,
+            damage: 0,
+            life: 0.72,
+            maxLife: 0.72,
+            color: '#ffe27a',
+            pierce: 0,
+            bounce: 0,
+            hitIds: new Set<number>(),
+            crit: false,
+            fromHero: true,
+            knockback: 0,
+            seed: 0,
+            lob: { sx, sy, tx, ty, t: 0, dur: 0.72, arc: 0 },
+          });
+        } else {
+          p.starfallTimer = 0.25;
+        }
+      }
+    }
+
+    // Затмение (Магия 10)
+    if (stats.eclipse) {
+      p.eclipseTimer -= dt;
+      if (p.eclipseTimer <= 0) {
+        const radius = 430 * Math.sqrt(stats.areaMult);
+        const targets = this.enemies.filter((e) => e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= radius + e.radius);
+        if (targets.length > 0) {
+          p.eclipseTimer = 9;
+          const dmg = (55 + 6 * arcana) * stats.abilityMult;
+          for (const enemy of targets) {
+            this.damageEnemy(enemy, dmg, p.x, p.y, {
+              source: 'ability',
+              slowFactor: 0.5,
+              slowDuration: 2.0,
+              knockback: 80,
+              color: '#d7b6ff',
+              size: 23,
+              allowSplash: false,
+            });
+          }
+          this.fx.ring(p.x, p.y, radius, 0.7, '#c9a3ff', 16, false, 30);
+          this.fx.ring(p.x, p.y, radius * 0.85, 0.55, '#ffffff', 5, false, 20);
+          this.fx.burst(p.x, p.y, 34, {
+            colors: ['#c9a3ff', '#6d4bd1', '#ffe27a', '#ffffff'],
+            speedMin: 160,
+            speedMax: 520,
+            sizeMin: 4,
+            sizeMax: 9,
+            lifeMin: 0.4,
+            lifeMax: 0.85,
+            shape: 'star',
+          });
+          this.screenFlash('#b18cff', 0.32);
+          this.addShake(8, 0.35);
+        } else {
+          p.eclipseTimer = 0.3;
+        }
+      }
+    }
+  }
+
+  private pickMeteorTarget(): Enemy | null {
+    // Ищем врага, вокруг которого больше всего соседей (самое плотное скопление)
+    const alive = this.enemies.filter((e) => e.hp > 0 && e.intangible !== true);
+    if (alive.length === 0) return null;
+    if (alive.length <= 4) return alive[Math.floor(this.rng.next() * alive.length)];
+    let best = alive[0];
+    let bestScore = -1;
+    const samples = Math.min(alive.length, 16);
+    for (let i = 0; i < samples; i++) {
+      const cand = alive[Math.floor(this.rng.next() * alive.length)];
+      let score = 0;
+      for (const other of alive) {
+        if (Math.hypot(other.x - cand.x, other.y - cand.y) < 120) score++;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = cand;
+      }
+    }
+    return best;
+  }
+
+  // ── Урон и смерть врагов ───────────────────────────────────────────────────
+
+  /** Наносит урон врагу. Возвращает фактически нанесённый урон. */
+  damageEnemy(enemy: Enemy, rawDamage: number, fromX: number, fromY: number, opts: DamageOptions = {}): number {
+    if (enemy.hp <= 0 || rawDamage <= 0) return 0;
+    if (enemy.intangible) return 0;
+    let amount = rawDamage;
+    // Пассивка Вьюги: замедленные враги получают +18% урона
+    if (opts.source === 'weapon' && this.hero.id === 'vyuga' && this.time < enemy.slowUntil) {
+      amount *= 1.18;
+    }
+    if (enemy.shieldUp) amount *= 0.3;
+    if (enemy.isBoss) amount *= 1; // босс получает полный урон
+    amount = Math.max(1, amount);
+    const hpBefore = enemy.hp;
+    const dealt = Math.min(amount, hpBefore);
+    enemy.hp = Math.max(0, enemy.hp - amount);
+    enemy.hitFlash = 0.18;
+    this.damageDealt += dealt;
+
+    // Отбрасывание
+    const kb = (opts.knockback ?? 0) * (opts.source === 'weapon' ? 1 : 0.35);
+    if (kb > 0) {
+      const d = Math.hypot(enemy.x - fromX, enemy.y - fromY) || 1;
+      const resist = enemy.kind === 'golem' || enemy.kind === 'boss' || enemy.kind === 'pumpkin' ? 0.15 : enemy.kind === 'hound' ? 0.5 : 1;
+      enemy.knockVx += ((enemy.x - fromX) / d) * kb * resist;
+      enemy.knockVy += ((enemy.y - fromY) / d) * kb * resist;
+    }
+    if (opts.slowFactor !== undefined && opts.slowDuration) {
+      const resist = enemy.isBoss ? 0.5 : 1;
+      const factor = 1 - (1 - opts.slowFactor) * resist;
+      // Берём самое сильное замедление, продлеваем время
+      if (this.time < enemy.slowUntil) {
+        enemy.slowFactor = Math.min(enemy.slowFactor, factor);
+      } else {
+        enemy.slowFactor = factor;
+      }
+      enemy.slowUntil = Math.max(enemy.slowUntil, this.time + opts.slowDuration * (enemy.isBoss ? 0.6 : 1));
+    }
+    if (opts.stunDuration && !enemy.isBoss) {
+      enemy.stunUntil = Math.max(enemy.stunUntil, this.time + opts.stunDuration);
+    }
+
+    const color = opts.color ?? (opts.crit ? '#ffe27a' : '#fff4d6');
+    if (!opts.silent) {
+      this.fx.floater(enemy.x + this.rng.range(-8, 8), enemy.y - enemy.radius - 6, String(Math.round(amount)), color, opts.crit ? 32 : opts.size ?? 22, opts.crit ?? false);
+    }
+    this.fx.burst(enemy.x, enemy.y, opts.crit ? 6 : 2, {
+      colors: [color, enemy.kind === 'boss' ? '#c9a3ff' : '#ffffff'],
+      speedMin: 40,
+      speedMax: 150,
+      sizeMin: 2.5,
+      sizeMax: 5,
+      lifeMin: 0.15,
+      lifeMax: 0.32,
+      shape: 'spark',
+    });
+
+    if (enemy.hp <= 0) {
+      this.onEnemyKilled(enemy, opts);
+    } else {
+      // Сокрушитель (Сила 10): splash-взрыв от попадания
+      if (opts.source === 'weapon' && opts.splashOnHit && this.stats.shatter && opts.allowSplash !== false) {
+        this.shatterExplosion(enemy.x, enemy.y, dealt * 0.35, enemy.id);
+      }
+    }
+    return dealt;
+  }
+
+  private shatterExplosion(x: number, y: number, damage: number, excludeId: number): void {
+    const radius = 62 * this.stats.areaMult;
+    this.fx.ring(x, y, radius, 0.3, '#ffb347', 5, false, 8);
+    this.fx.burst(x, y, 6, {
+      colors: ['#ffd15c', '#ff8a3d', '#ffffff'],
+      speedMin: 60,
+      speedMax: 200,
+      sizeMin: 3,
+      sizeMax: 6,
+      lifeMin: 0.2,
+      lifeMax: 0.4,
+      shape: 'dot',
+      radius: 8,
+    });
+    const hits = [...this.enemies];
+    for (const other of hits) {
+      if (other.id === excludeId || other.hp <= 0 || other.intangible) continue;
+      if (Math.hypot(other.x - x, other.y - y) <= radius + other.radius) {
+        this.damageEnemy(other, damage, x, y, { source: 'shatter', allowSplash: false, color: '#ffb347', size: 18, silent: false });
+      }
+    }
+  }
+
+  /** Урон по области от героя (бомбы, метеоры, нова Феникса и т.п.). */
+  aoeDamageEnemies(
+    x: number,
+    y: number,
+    radius: number,
+    damage: number,
+    opts: { excludeId?: number; source?: DamageOptions['source']; color?: string; slowFactor?: number; slowDuration?: number; knockback?: number; centerFalloff?: boolean; stunDuration?: number } = {},
+  ): number {
+    let total = 0;
+    for (const enemy of [...this.enemies]) {
+      if (enemy.hp <= 0) continue;
+      const d = Math.hypot(enemy.x - x, enemy.y - y);
+      if (d > radius + enemy.radius) continue;
+      let dmg = damage;
+      if (opts.centerFalloff) dmg *= 1 - 0.25 * clamp(d / radius, 0, 1);
+      total += this.damageEnemy(enemy, dmg, x, y, {
+        source: opts.source ?? 'blast',
+        allowSplash: false,
+        color: opts.color,
+        slowFactor: opts.slowFactor,
+        slowDuration: opts.slowDuration,
+        knockback: opts.knockback,
+        stunDuration: opts.stunDuration,
+        size: 23,
+      });
+    }
+    return total;
+  }
+
+  private onEnemyKilled(enemy: Enemy, _opts: DamageOptions): void {
+    this.kills++;
+    const isBoss = enemy.isBoss;
+    if (isBoss) {
+      this.onBossDefeated(enemy);
+    } else {
+      this.handleEnemyDeath(enemy);
+    }
+
+    // Искры опыта
+    if (isBoss) {
+      const count = 10;
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2;
+        this.spawnPickup(enemy.x + Math.cos(a) * 38, enemy.y + Math.sin(a) * 30, enemy.xp / count, 1);
+      }
+    } else {
+      const count = clamp(Math.round(enemy.xp / 3), 1, 4);
+      const value = enemy.xp / count;
+      for (let i = 0; i < count; i++) {
+        const a = this.rng.angle();
+        this.spawnPickup(enemy.x + Math.cos(a) * 8, enemy.y + Math.sin(a) * 6, value, 0);
+      }
+    }
+
+    // Взрывные частицы
+    const big = isBoss || enemy.radius >= 28;
+    this.fx.burst(enemy.x, enemy.y - 4, big ? 26 : 10, {
+      colors: [getEnemyDef(enemy.kind).color, '#ffffff', '#ffe27a'],
+      speedMin: 60,
+      speedMax: big ? 380 : 230,
+      sizeMin: 3,
+      sizeMax: big ? 9 : 6,
+      lifeMin: 0.25,
+      lifeMax: big ? 0.75 : 0.5,
+      shape: 'dot',
+      radius: enemy.radius * 0.5,
+    });
+    if (big) {
+      this.fx.ring(enemy.x, enemy.y, enemy.radius * 2.2, 0.4, '#ffe27a', 6);
+      this.addShake(5, 0.22);
+    }
+  }
+
+  private spawnPickup(x: number, y: number, value: number, heal: number): void {
+    const a = this.rng.angle();
+    const speed = this.rng.range(25, 85);
+    this.pickups.push({
+      id: this.nextId++,
+      x,
+      y,
+      value,
+      radius: 8,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed,
+      magnet: false,
+      anim: this.rng.angle(),
+      seed: this.rng.angle(),
+      heal,
+    });
+  }
+
+  /** Хук смерти обычного врага (особые эффекты видов — в enemies.ts через handleEnemyDeathHook). */
+  protected handleEnemyDeath(enemy: Enemy): void {
+    this.handleEnemyDeathHook(enemy);
+  }
+
+  protected handleEnemyDeathHook(_enemy: Enemy): void {
+    // Переопределяется в модуле врагов (деление слизней, споры грибов и т.д.)
+  }
+
+  // ── Урон игроку и поражение ────────────────────────────────────────────────
+
+  damagePlayer(rawDamage: number, fromX?: number, fromY?: number): number {
+    if (this.state !== 'running') return 0;
+    const p = this.player;
+    if (p.invuln > 0 || p.hp <= 0) return 0;
+    const stats = this.stats;
+    const amount = Math.max(1, rawDamage * stats.damageTakenMult);
+    p.hp -= amount;
+    this.damageTaken += amount;
+    p.invuln = 0.5;
+    p.hitFlash = 0.3;
+    this.addShake(7, 0.25);
+    this.fx.floater(p.x, p.y - 58, `-${Math.round(amount)}`, '#ff6b6b', 25, true);
+    this.fx.burst(p.x, p.y - 4, 10, {
+      colors: ['#ff6b6b', '#ffd15c', '#ffffff'],
+      speedMin: 70,
+      speedMax: 220,
+      sizeMin: 3,
+      sizeMax: 7,
+      lifeMin: 0.25,
+      lifeMax: 0.5,
+      shape: 'spark',
+      angle: fromX !== undefined && fromY !== undefined ? Math.atan2(p.y - fromY, p.x - fromX) : 0,
+      spread: fromX !== undefined ? 1.4 : Math.PI * 2,
+    });
+    if (p.hp <= 0) {
+      p.hp = 0;
+      if (stats.phoenix && !p.phoenixUsed) {
+        p.phoenixUsed = true;
+        p.hp = Math.round(stats.maxHp * 0.5);
+        p.invuln = 2.2;
+        this.screenFlash('#ffd15c', 0.55);
+        this.addShake(12, 0.5);
+        this.fx.ring(p.x, p.y, 260, 0.75, '#ffd15c', 16, false, 20);
+        this.fx.ring(p.x, p.y, 200, 0.55, '#ff6b6b', 8, false, 16);
+        this.fx.burst(p.x, p.y, 46, {
+          colors: ['#ffd15c', '#ff8a3d', '#ff6b6b', '#fff4d6'],
+          speedMin: 120,
+          speedMax: 460,
+          sizeMin: 5,
+          sizeMax: 11,
+          lifeMin: 0.5,
+          lifeMax: 1.0,
+          shape: 'star',
+        });
+        this.fx.floater(p.x, p.y - 72, 'ФЕНИКС!', '#ffd15c', 34, true);
+        this.pushLog('Феникс возродил героя!');
+        this.aoeDamageEnemies(p.x, p.y, 240, 90 * stats.abilityMult, { color: '#ffd15c', knockback: 260, source: 'ability' });
+      } else {
+        this.defeat();
+      }
+    }
+    return amount;
+  }
+
+  protected addShake(amp: number, time = 0.18): void {
+    this.shake = Math.max(this.shake, amp);
+    this.shakeTime = Math.max(this.shakeTime, time);
+  }
+
+  protected screenFlash(color: string, alpha: number): void {
+    this.screenFlashColor = color;
+    this.screenFlashAlpha = Math.max(this.screenFlashAlpha, alpha);
+  }
+
+  // ── Волны, босс и режимы (директор) ────────────────────────────────────────
+
+  /** Переход к волне и анонс. Реализация волн — в WaveDirector (см. modes.ts). */
+  protected enterWave(index: number): void {
+    this.waveIndex = index;
+    this.emit('banner', { title: `Волна ${index + 1}`, subtitle: '', tone: 'info' });
+  }
+
+  protected updateDirector(dt: number): void {
+    // Реализуется в WaveDirector
+    void dt;
+  }
+
+  /** Спавн врага заданного вида рядом с игроком (или в указанной точке). */
+  spawnEnemy(kind: AnyEnemyKind, opts: { x?: number; y?: number; mini?: boolean; summoned?: boolean; hpMult?: number; damageMult?: number; fromSummon?: boolean } = {}): Enemy {
+    const def = getEnemyDef(kind);
+    let x = opts.x;
+    let y = opts.y;
+    if (x === undefined || y === undefined) {
+      const pos = this.pickSpawnPosition();
+      x = pos.x;
+      y = pos.y;
+    }
+    const enemy = createEnemy(this, def, this.nextId++, x, y, opts);
+    this.enemies.push(enemy);
+    if (enemy.isBoss) {
+      this.boss = enemy;
+    }
+    return enemy;
+  }
+
+  protected pickSpawnPosition(): Vec {
+    const spawnRadius = this.camera.viewRadius + this.rng.range(50, 130);
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const angle = this.rng.angle();
+      const x = this.player.x + Math.cos(angle) * spawnRadius;
+      const y = this.player.y + Math.sin(angle) * spawnRadius;
+      if (x > PLAY_MIN_X + 30 && x < PLAY_MAX_X - 30 && y > PLAY_MIN_Y + 30 && y < PLAY_MAX_Y - 30) {
+        return { x, y };
+      }
+    }
+    // Если игрок у края — спавним с противоположной стороны
+    const angle = Math.atan2(ARENA_CY - this.player.y, ARENA_CX - this.player.x) + this.rng.range(-0.8, 0.8);
+    return {
+      x: clamp(this.player.x + Math.cos(angle) * spawnRadius, PLAY_MIN_X + 40, PLAY_MAX_X - 40),
+      y: clamp(this.player.y + Math.sin(angle) * spawnRadius, PLAY_MIN_Y + 40, PLAY_MAX_Y - 40),
+    };
+  }
+
+  protected onBossDefeated(enemy: Enemy): void {
+    this.bossKills++;
+    this.boss = null;
+    this.bossSpawned = false;
+    this.pushLog('Босс повержен!');
+    this.emit('bossDefeated', { loop: enemy.boss?.loop ?? 0 });
+  }
+
+  // ── Обновление врагов, снарядов, взрывов, подборов ─────────────────────────
+
+  private updateEnemies(dt: number): void {
+    const p = this.player;
+    for (const enemy of [...this.enemies]) {
+      if (enemy.hp <= 0) continue;
+      enemy.animTime += dt;
+      enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 1.5);
+      enemy.telegraph = Math.max(0, enemy.telegraph - dt);
+      if (this.time >= enemy.slowUntil) {
+        enemy.slowFactor = 1;
+      }
+      updateEnemyAI(this, enemy, dt);
+
+      // Отбрасывание
+      enemy.x += enemy.knockVx * dt;
+      enemy.y += enemy.knockVy * dt;
+      const kd = Math.exp(-9 * dt);
+      enemy.knockVx *= kd;
+      enemy.knockVy *= kd;
+      enemy.x = clamp(enemy.x, PLAY_MIN_X, PLAY_MAX_X);
+      enemy.y = clamp(enemy.y, PLAY_MIN_Y, PLAY_MAX_Y);
+
+      // Урон при касании (у большинства врагов)
+      if (enemy.hp > 0 && !enemy.intangible && enemy.state !== 'fuse') {
+        const d = Math.hypot(enemy.x - p.x, enemy.y - p.y);
+        if (d < enemy.radius + p.radius - 4 && enemy.attackCd <= 0) {
+          const isBossCharge = enemy.isBoss && enemy.boss?.mode === 'charge';
+          const dmg = enemy.damage * (isBossCharge ? 1.35 : 1);
+          const dealt = this.damagePlayer(dmg, enemy.x, enemy.y);
+          if (dealt > 0) enemy.attackCd = enemy.isBoss ? 0.8 : 0.85;
+          if (this.rng.chance(0.35)) enemy.knockVx -= ((p.x - enemy.x) / (d || 1)) * 90;
+        }
+      }
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    const p = this.player;
+    for (const pr of this.projectiles) {
+      if (pr.life <= 0) continue;
+      if (pr.lob) {
+        const lob = pr.lob;
+        lob.t += dt / lob.dur;
+        pr.life = Math.max(0, lob.dur - lob.t * lob.dur);
+        if (lob.t >= 1) {
+          pr.life = 0;
+          if (pr.kind === 'bomb') {
+            this.explodePlayerBomb(pr);
+          }
+          continue;
+        }
+        pr.x = lerp(lob.sx, lob.tx, lob.t);
+        pr.y = lerp(lob.sy, lob.ty, lob.t);
+        continue;
+      }
+
+      // Самонаведение (вражеские огоньки)
+      if (pr.team === 'enemy' && pr.homing) {
+        const cur = Math.atan2(pr.vy, pr.vx);
+        const want = Math.atan2(p.y - pr.y, p.x - pr.x);
+        const diff = angleDiff(cur, want);
+        const turn = pr.homing * dt;
+        const na = cur + clamp(diff, -turn, turn);
+        const speed = Math.hypot(pr.vx, pr.vy);
+        pr.vx = Math.cos(na) * speed;
+        pr.vy = Math.sin(na) * speed;
+      }
+
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+      pr.life -= dt;
+
+      if (pr.x < PLAY_MIN_X - 40 || pr.x > PLAY_MAX_X + 40 || pr.y < PLAY_MIN_Y - 40 || pr.y > PLAY_MAX_Y + 40) {
+        pr.life = 0;
+        continue;
+      }
+
+      if (pr.team === 'player') {
+        if (pr.kind === 'meteor') continue;
+        for (const enemy of this.enemies) {
+          if (enemy.hp <= 0 || enemy.intangible) continue;
+          if (pr.hitIds.has(enemy.id)) continue;
+          const hitDist = pr.radius + enemy.radius;
+          if (Math.hypot(enemy.x - pr.x, enemy.y - pr.y) > hitDist) continue;
+          pr.hitIds.add(enemy.id);
+          this.damageEnemy(enemy, pr.damage, pr.x - pr.vx * 0.02, pr.y - pr.vy * 0.02, {
+            source: pr.source,
+            crit: pr.crit,
+            knockback: pr.knockback,
+            slowFactor: pr.slowFactor,
+            slowDuration: pr.slowDuration,
+            stunDuration: pr.stunDuration,
+            allowSplash: pr.splashOnHit,
+            splashOnHit: pr.splashOnHit,
+          });
+          if (pr.pierce > 0) {
+            pr.pierce--;
+          } else {
+            pr.life = 0;
+            break;
+          }
+        }
+      } else {
+        // Вражеский снаряд → игрок
+        if (Math.hypot(p.x - pr.x, p.y - pr.y) <= pr.radius + p.radius - 2) {
+          let hit = false;
+          if (p.invuln <= 0) {
+            const dealt = this.damagePlayer(pr.damage, pr.x - pr.vx * 0.05, pr.y - pr.vy * 0.05);
+            hit = dealt > 0;
+            if (hit) {
+              if (pr.slowFactor !== undefined && pr.slowDuration) {
+                if (this.time < p.slowUntil) p.slowFactor = Math.min(p.slowFactor, pr.slowFactor);
+                else p.slowFactor = pr.slowFactor;
+                p.slowUntil = Math.max(p.slowUntil, this.time + pr.slowDuration);
+              }
+              this.fx.burst(pr.x, pr.y, 8, {
+                colors: [pr.color, '#ffffff'],
+                speedMin: 50,
+                speedMax: 180,
+                sizeMin: 3,
+                sizeMax: 6,
+                lifeMin: 0.2,
+                lifeMax: 0.4,
+                shape: 'dot',
+              });
+            }
+          } else if (pr.slowFactor !== undefined && pr.slowDuration) {
+            // Замедление проходит даже при неуязвимости (например, во время рывка)
+            if (this.time < p.slowUntil) p.slowFactor = Math.min(p.slowFactor, pr.slowFactor);
+            else p.slowFactor = pr.slowFactor;
+            p.slowUntil = Math.max(p.slowUntil, this.time + pr.slowDuration);
+            hit = true;
+          }
+          if (hit) pr.life = 0;
+        }
+      }
+    }
+    this.projectiles = this.projectiles.filter((pr) => pr.life > 0);
+  }
+
+  private explodePlayerBomb(pr: Projectile): void {
+    const x = pr.x;
+    const y = pr.y;
+    const radius = pr.radius;
+    const color = '#ffb347';
+    this.addShake(5, 0.2);
+    this.fx.ring(x, y, radius, 0.42, color, 8);
+    this.fx.ring(x, y, radius * 0.7, 0.3, '#fff4d6', 5);
+    this.fx.burst(x, y, 22, {
+      colors: [color, '#ff6b6b', '#ffe27a', '#fff4d6'],
+      speedMin: 70,
+      speedMax: 300,
+      sizeMin: 4,
+      sizeMax: 9,
+      lifeMin: 0.3,
+      lifeMax: 0.65,
+      shape: 'dot',
+    });
+    this.fx.burst(x, y, 8, {
+      colors: ['#3a3a6a', '#5b5b8a'],
+      speedMin: 40,
+      speedMax: 160,
+      sizeMin: 5,
+      sizeMax: 9,
+      lifeMin: 0.35,
+      lifeMax: 0.6,
+      shape: 'dot',
+      gravity: 120,
+    });
+    this.aoeDamageEnemies(x, y, radius, pr.damage, {
+      source: 'weapon',
+      color: '#ffd15c',
+      knockback: pr.knockback,
+      centerFalloff: true,
+      slowFactor: pr.slowFactor,
+      slowDuration: pr.slowDuration,
+    });
+  }
+
+  private updateBlasts(dt: number): void {
+    const p = this.player;
+    for (const b of this.blasts) {
+      b.delay -= dt;
+      if (b.delay > 0) continue;
+      // Взрыв!
+      if (b.fromHero) {
+        const color = b.color;
+        if (b.source === 'meteor') {
+          this.fx.ring(b.x, b.y, b.radius, 0.45, color, 9);
+          this.fx.ring(b.x, b.y, b.radius * 0.65, 0.3, '#fff4d6', 6);
+          this.fx.burst(b.x, b.y, 24, {
+            colors: [color, '#ff8a3d', '#ffffff', '#ffe27a'],
+            speedMin: 80,
+            speedMax: 330,
+            sizeMin: 4,
+            sizeMax: 9,
+            lifeMin: 0.35,
+            lifeMax: 0.75,
+            shape: 'star',
+          });
+          this.addShake(6, 0.25);
+          this.aoeDamageEnemies(b.x, b.y, b.radius, b.damage, {
+            source: 'ability',
+            color: '#ffe27a',
+            knockback: 150,
+            centerFalloff: true,
+          });
+        } else if (b.source === 'phantom') {
+          this.fx.ring(b.x, b.y, b.radius, 0.35, color, 7);
+          this.fx.burst(b.x, b.y, 12, {
+            colors: [color, '#ffffff', '#69c8ff'],
+            speedMin: 60,
+            speedMax: 220,
+            sizeMin: 3,
+            sizeMax: 6,
+            lifeMin: 0.2,
+            lifeMax: 0.45,
+            shape: 'spark',
+          });
+          this.aoeDamageEnemies(b.x, b.y, b.radius, b.damage, { source: 'phantom', color, knockback: 90 });
+        }
+      } else {
+        // Вражеский взрыв (бомбер, ударная волна босса)
+        this.fx.ring(b.x, b.y, b.radius, 0.42, b.color, 9);
+        this.fx.ring(b.x, b.y, b.radius * 0.65, 0.3, '#fff4d6', 5);
+        this.fx.burst(b.x, b.y, b.source === 'bomber' ? 20 : 28, {
+          colors: [b.color, '#ff6b6b', '#ffe27a', '#ffffff'],
+          speedMin: 70,
+          speedMax: b.source === 'bomber' ? 260 : 380,
+          sizeMin: 4,
+          sizeMax: 9,
+          lifeMin: 0.3,
+          lifeMax: 0.65,
+          shape: 'dot',
+        });
+        this.addShake(b.source === 'shockwave' ? 8 : 4, 0.25);
+        if (Math.hypot(p.x - b.x, p.y - b.y) <= b.radius + p.radius * 0.5) {
+          this.damagePlayer(b.damage, b.x, b.y);
+        }
+      }
+      b.delay = 999;
+    }
+    this.blasts = this.blasts.filter((b) => b.delay < 900);
+  }
+
+  private updatePickups(dt: number): void {
+    const p = this.player;
+    const stats = this.stats;
+    const keep: Pickup[] = [];
+    for (const pk of this.pickups) {
+      pk.anim += dt;
+      // Свободный разлёт после выпадения
+      if (!pk.magnet) {
+        pk.x += pk.vx * dt;
+        pk.y += pk.vy * dt;
+        const d = Math.exp(-5 * dt);
+        pk.vx *= d;
+        pk.vy *= d;
+        pk.x = clamp(pk.x, PLAY_MIN_X, PLAY_MAX_X);
+        pk.y = clamp(pk.y, PLAY_MIN_Y, PLAY_MAX_Y);
+      }
+      const dx = p.x - pk.x;
+      const dy = p.y - pk.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= stats.pickupRadius) pk.magnet = true;
+      if (pk.magnet) {
+        const speed = 420 + Math.max(0, 280 - d) * 1.8 + this.time * 0.2;
+        const step = Math.min(d, speed * dt);
+        if (d > 0.01) {
+          pk.x += (dx / d) * step;
+          pk.y += (dy / d) * step;
+        }
+      }
+      if (Math.hypot(p.x - pk.x, p.y - pk.y) <= 24) {
+        this.gainXp(pk.value * stats.xpMult);
+        if (pk.heal > 0) p.hp = Math.min(stats.maxHp, p.hp + pk.heal);
+        if (stats.starMagnet) p.hp = Math.min(stats.maxHp, p.hp + 1);
+        p.pickupFlash = 0.22;
+        this.fx.burst(p.x, p.y, 3, {
+          colors: [pk.heal > 0 ? '#8fe07a' : '#7ef0ff', '#ffffff'],
+          speedMin: 30,
+          speedMax: 90,
+          sizeMin: 2.5,
+          sizeMax: 4.5,
+          lifeMin: 0.15,
+          lifeMax: 0.3,
+          shape: 'star',
+          radius: 8,
+        });
+        continue;
+      }
+      keep.push(pk);
+    }
+    this.pickups = keep;
+  }
+
+  /** Начисляет опыт (с учётом множителя магии) и открывает окно выбора атрибута. */
+  gainXp(rawAmount: number): void {
+    const p = this.player;
+    if (p.level >= LEVEL_CAP || allAttrsMaxed(p.attrs)) return;
+    p.xp += rawAmount;
+    let leveled = false;
+    while (p.xp >= p.xpToNext && p.level < LEVEL_CAP) {
+      p.xp -= p.xpToNext;
+      p.level++;
+      p.pendingLevelUps++;
+      p.xpToNext = xpRequired(p.level);
+      leveled = true;
+      if (p.level >= LEVEL_CAP) {
+        p.xp = 0;
+        break;
+      }
+    }
+    if (leveled) {
+      this.fx.ring(p.x, p.y, 120, 0.55, '#7ef0ff', 7);
+      this.fx.burst(p.x, p.y, 20, {
+        colors: ['#7ef0ff', '#ffe27a', '#ffffff'],
+        speedMin: 60,
+        speedMax: 240,
+        sizeMin: 4,
+        sizeMax: 8,
+        lifeMin: 0.4,
+        lifeMax: 0.75,
+        shape: 'star',
+      });
+      this.fx.floater(p.x, p.y - 70, `УРОВЕНЬ ${p.level}!`, '#7ef0ff', 28, true);
+      this.pushLog(`Уровень ${p.level}`);
+    }
+    if (p.pendingLevelUps > 0 && this.state === 'running') {
+      this.openLevelUp();
+    }
+  }
+
+  /** Расталкивание врагов, чтобы они не сливались в одну точку. */
+  protected resolveSeparation(): void {
+    const list = this.enemies;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (a.hp <= 0 || a.intangible || a.isBoss) continue;
+      for (let j = i + 1; j < list.length; j++) {
+        const b = list[j];
+        if (b.hp <= 0 || b.intangible || b.isBoss) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const minDist = (a.radius + b.radius) * 0.82;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < minDist * minDist && d2 > 0.0001) {
+          const d = Math.sqrt(d2);
+          const push = ((minDist - d) / d) * 0.42;
+          const wa = a.state === 'fuse' ? 0.1 : 1;
+          const wb = b.state === 'fuse' ? 0.1 : 1;
+          a.x -= dx * push * wa;
+          a.y -= dy * push * wa;
+          b.x += dx * push * wb;
+          b.y += dy * push * wb;
+        }
+      }
+    }
+  }
+
+  // ── Утилиты поиска ─────────────────────────────────────────────────────────
+
+  findNearestEnemy(x: number, y: number, maxRange: number, exclude?: Set<number>): Enemy | null {
+    let best: Enemy | null = null;
+    let bestDist = maxRange;
+    for (const enemy of this.enemies) {
+      if (enemy.hp <= 0 || enemy.intangible) continue;
+      if (exclude?.has(enemy.id)) continue;
+      const d = Math.hypot(enemy.x - x, enemy.y - y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = enemy;
+      }
+    }
+    return best;
+  }
+
+  getNearestEnemies(x: number, y: number, limit: number, maxRange = 800): Enemy[] {
+    const candidates = this.enemies
+      .filter((e) => e.hp > 0 && !e.intangible)
+      .map((e) => ({ e, d: Math.hypot(e.x - x, e.y - y) }))
+      .filter((o) => o.d <= maxRange)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, limit);
+    return candidates.map((o) => o.e);
+  }
+
+  /** Вспомогательное для спавна: список живых врагов. */
+  get aliveEnemies(): Enemy[] {
+    return this.enemies.filter((e) => e.hp > 0);
+  }
+
+  // ── Победа и поражение ─────────────────────────────────────────────────────
+
+  getScore(victory: boolean): number {
+    const base = this.time * 2.5 + this.kills * 12 + this.player.level * 65 + this.bossKills * 500;
+    return Math.round(base + (victory ? 2500 : 0));
+  }
+
+  buildStats(victory: boolean): RunStats {
+    return {
+      heroId: this.player.heroId,
+      mode: this.mode,
+      victory,
+      time: this.time,
+      kills: this.kills,
+      level: this.player.level,
+      wave: this.waveStatus.index + 1,
+      bossKills: this.bossKills,
+      damageDealt: Math.round(this.damageDealt),
+      damageTaken: Math.round(this.damageTaken),
+      score: this.getScore(victory),
+      abilities: getUnlockedAbilityIds(this.player.attrs),
+      attrs: { ...this.player.attrs },
+    };
+  }
+
+  protected defeat(): void {
+    if (this.state === 'defeat' || this.state === 'victory') return;
+    this.score = this.getScore(false);
+    this.setState('defeat');
+    this.input.reset();
+    this.emit('defeat', this.buildStats(false));
+  }
+
+  protected victory(): void {
+    if (this.state === 'victory' || this.state === 'defeat') return;
+    this.score = this.getScore(true);
+    this.screenFlash('#ffe27a', 0.7);
+    this.setState('victory');
+    this.input.reset();
+    this.emit('victory', this.buildStats(true));
+  }
+
+  // ── Отрисовка ──────────────────────────────────────────────────────────────
+
+  protected render(): void {
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.cssW, this.cssH);
+    if (this.state === 'idle' || !this.player) {
+      this.renderAttract(ctx);
+    } else {
+      this.renderRun(ctx);
+    }
+  }
+
+  private renderRun(ctx: Ctx): void {
+    const w = this.cssW;
+    const h = this.cssH;
+    const cam = this.camera;
+    const t = this.renderTime;
+    let shakeX = 0;
+    let shakeY = 0;
+    if (this.shakeTime > 0 && this.shake > 0) {
+      shakeX = (Math.random() - 0.5) * this.shake * (this.shakeTime > 0.05 ? 1 : this.shakeTime / 0.05);
+      shakeY = (Math.random() - 0.5) * this.shake * (this.shakeTime > 0.05 ? 1 : this.shakeTime / 0.05);
+    }
+
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.scale(cam.zoom, cam.zoom);
+    ctx.translate(-cam.x + shakeX, -cam.y + shakeY);
+
+    this.background.draw(ctx, cam, t);
+
+    // Телеграфы взрывов и опасные зоны (под сущностями)
+    this.drawGroundTelegraphs(ctx, t);
+
+    // Искры опыта (под персонажами)
+    for (const pk of this.pickups) this.drawPickup(ctx, pk, t);
+
+    this.fx.drawBehind(ctx);
+
+    // Аура тернового панциря
+    if (this.stats.thornArmor && this.player.hp > 0) {
+      const pulse = 0.5 + Math.sin(t * 3) * 0.5;
+      ctx.save();
+      ctx.globalAlpha = 0.1 + pulse * 0.05;
+      fillCircle(ctx, this.player.x, this.player.y, 94 * this.stats.areaMult, '#8fe07a');
+      ctx.globalAlpha = 0.28;
+      ctx.strokeStyle = '#b9ef5a';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 12]);
+      ctx.beginPath();
+      ctx.arc(this.player.x, this.player.y, 94 * this.stats.areaMult, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Сортировка по y
+    type Drawable = { y: number; draw: () => void };
+    const drawables: Drawable[] = [];
+    for (const enemy of this.enemies) {
+      if (enemy.hp <= 0) continue;
+      if (this.isVisible(enemy.x, enemy.y, 130)) {
+        drawables.push({ y: enemy.y + (enemy.isBoss ? 10 : 0), draw: () => this.drawEnemy(ctx, enemy, t) });
+      }
+    }
+    const p = this.player;
+    drawables.push({
+      y: p.y,
+      draw: () => {
+        // Индикатор рывка и неуязвимости
+        if (p.hp > 0) {
+          const blink = p.invuln > 0 && p.dashTime <= 0 && Math.floor(t * 18) % 2 === 0;
+          const ghost = p.invuln > 0.7 ? 0.65 : blink ? 0.55 : 1;
+          ctx.save();
+          ctx.translate(p.x, p.y - 6);
+          drawHeroArt(ctx, p.heroId, {
+            time: p.animTime,
+            moving: p.moving,
+            flip: Math.cos(p.aim) >= 0 ? 1 : -1,
+            attackFlash: p.castFlash / 0.22,
+            hurtFlash: p.hitFlash,
+            ghost,
+          });
+          ctx.restore();
+          // Маленький индикатор замедления
+          if (this.time < p.slowUntil) {
+            ctx.save();
+            ctx.globalAlpha = 0.6;
+            ctx.strokeStyle = '#9fe9ff';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.ellipse(p.x, p.y + 34, 28, 9, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      },
+    });
+    drawables.sort((a, b) => a.y - b.y);
+    for (const d of drawables) d.draw();
+
+    // Снаряды
+    for (const pr of this.projectiles) {
+      if (pr.lob?.t !== undefined && pr.kind === 'meteor') continue;
+      this.drawProjectile(ctx, pr, t);
+    }
+    // Метеоры рисуем поверх
+    for (const pr of this.projectiles) {
+      if (pr.lob && pr.kind === 'meteor') this.drawProjectile(ctx, pr, t);
+    }
+
+    this.fx.drawFront(ctx);
+    ctx.restore();
+
+    // Экранные эффекты
+    const nightAlpha = this.getNightAlpha();
+    this.drawScreenMood(ctx, nightAlpha);
+
+    if (this.player.hp > 0 && this.player.hp / this.stats.maxHp < 0.3) {
+      const pulse = 0.22 + Math.sin(t * 6) * 0.1;
+      const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.32, w / 2, h / 2, Math.hypot(w, h) * 0.58);
+      g.addColorStop(0, 'rgba(255, 60, 80, 0)');
+      g.addColorStop(1, `rgba(255, 50, 80, ${pulse})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    if (this.screenFlashAlpha > 0) {
+      ctx.save();
+      ctx.globalAlpha = this.screenFlashAlpha;
+      ctx.fillStyle = this.screenFlashColor;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+  }
+
+  protected getNightAlpha(): number {
+    if (this.state === 'victory') return 0.22;
+    if (this.mode === 'story') {
+      const progress = clamp(this.time / STORY_BOSS_TIME, 0, 1);
+      // Ночь медленно светлеет к рассвету, но перед боссом снова сгущается
+      const preBoss = this.bossSpawned || this.boss ? 1 : 1 - progress * 0.35;
+      return clamp(preBoss, 0.62, 1);
+    }
+    return 1;
+  }
+
+  private isVisible(x: number, y: number, pad = 80): boolean {
+    const b = this.camera.getViewBounds(pad);
+    return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
+  }
+
+  private drawPickup(ctx: Ctx, pk: Pickup, t: number): void {
+    const bob = Math.sin(t * 4 + pk.seed) * 3;
+    const pulse = 0.75 + Math.sin(t * 6 + pk.seed) * 0.25;
+    const color = pk.heal > 0 ? '#8fe07a' : pk.value > 8 ? '#ffd15c' : '#7ef0ff';
+    ctx.save();
+    ctx.translate(pk.x, pk.y - 6 + bob);
+    ctx.rotate(t * (pk.heal > 0 ? 0.6 : 1.6) + pk.seed);
+    glow(ctx, 0, 0, 22 + pulse * 6, color, 0.5);
+    if (pk.heal > 0) {
+      // Зелёное сердечко-искра
+      ctx.rotate(-t * 0.6);
+      fillEllipse(ctx, 0, 0, 7, 8, color, COLORS.ink, 2.4);
+      fillRoundRect(ctx, -2, -5, 4, 8, 1.5, '#ffffff');
+      fillRoundRect(ctx, -5, -2, 10, 4, 1.5, '#ffffff');
+    } else {
+      drawStar(ctx, 0, 0, pk.value > 8 ? 10 : 7.5, color, COLORS.ink, 2.2, 0);
+      fillCircle(ctx, 0, 0, pk.value > 8 ? 3.5 : 2.6, '#ffffff');
+    }
+    ctx.restore();
+  }
+
+  private drawGroundTelegraphs(ctx: Ctx, t: number): void {
+    // Взрывы с задержкой (бомбер, метеор, ударная волна, призрачный шаг)
+    for (const b of this.blasts) {
+      if (b.delay >= 900) continue;
+      const progress = 1 - clamp(b.delay / b.maxDelay, 0, 1);
+      ctx.save();
+      if (b.fromHero) {
+        // Круг-мишень для метеора / призрачного шага
+        ctx.globalAlpha = 0.32 + progress * 0.3;
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([12, 10]);
+        ctx.lineDashOffset = -t * 40;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 0.14 + progress * 0.12;
+        fillCircle(ctx, b.x, b.y, b.radius * progress, b.color);
+        // Внутренний круг, сжимающийся к моменту взрыва
+        ctx.globalAlpha = 0.5;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, Math.max(4, b.radius * (1 - progress)), 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        // Красная зона взрыва врага
+        ctx.globalAlpha = 0.2 + progress * 0.25 + Math.sin(t * 30) * 0.05;
+        fillCircle(ctx, b.x, b.y, b.radius, b.color);
+        ctx.globalAlpha = 0.75;
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([10, 8]);
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 0.6;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.radius * (1 - progress), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  protected drawProjectile(ctx: Ctx, pr: Projectile, t: number): void {
+    ctx.save();
+    if (pr.lob && pr.kind === 'bomb') {
+      const lob = pr.lob;
+      const height = Math.sin(Math.PI * clamp(lob.t, 0, 1)) * lob.arc;
+      // тень на земле
+      ctx.save();
+      ctx.globalAlpha = 0.28;
+      fillEllipse(ctx, pr.x, pr.y + 6, 12 - lob.t * 3, 5 - lob.t * 1.5, '#0a0a25');
+      ctx.restore();
+      ctx.translate(pr.x, pr.y - height - 6);
+      ctx.rotate(t * 9);
+      fillCircle(ctx, 0, 0, 13, '#34345e', COLORS.ink, 3.5);
+      highlight(ctx, -4, -4, 4, 2.5, -0.5, 0.4);
+      fillRoundRect(ctx, -3.5, -18, 7, 8, 2, '#8a8fb0', COLORS.ink, 2.5);
+      ctx.rotate(-t * 9);
+      const spark = 4 + Math.sin(t * 24) * 1.8;
+      drawStar(ctx, 2, -21, spark + 2, '#ffe27a', '#ff8a3d', 2, t * 5);
+      glow(ctx, 2, -21, 16, '#ffb347', 0.8);
+      ctx.restore();
+      return;
+    }
+    if (pr.lob && pr.kind === 'meteor') {
+      const lob = pr.lob;
+      const x = pr.x;
+      const y = pr.y - 160 * (1 - lob.t);
+      ctx.translate(x, y);
+      glow(ctx, 0, 0, 70, '#ffe27a', 0.65);
+      ctx.rotate(t * 7);
+      // хвост
+      ctx.save();
+      ctx.rotate(-0.9);
+      for (let i = 0; i < 3; i++) {
+        fillEllipse(ctx, 14 + i * 18, -14 - i * 14, 32 - i * 6, 10 - i * 2, 'rgba(255, 209, 92, ' + (0.5 - i * 0.13) + ')', undefined, 0, -0.75);
+      }
+      ctx.restore();
+      drawStar(ctx, 0, 0, 25, '#ffe27a', COLORS.ink, 4, 0);
+      drawStar(ctx, 0, 0, 15, '#fff6c9', undefined, 0, 0.4);
+      ctx.restore();
+      return;
+    }
+
+    switch (pr.kind) {
+      case 'bolt': {
+        const angle = Math.atan2(pr.vy, pr.vx);
+        ctx.translate(pr.x, pr.y);
+        glow(ctx, 0, 0, pr.crit ? 34 : 26, pr.color, 0.65);
+        ctx.rotate(angle);
+        // хвост
+        fillEllipse(ctx, -14, 0, 14, 5, pr.color);
+        fillCircle(ctx, 0, 0, pr.crit ? 9 : 7.5, pr.crit ? '#fff6c9' : '#ffd15c', COLORS.ink, 2.6);
+        drawStar(ctx, 0, 0, pr.crit ? 6.5 : 5, pr.crit ? '#ffffff' : '#fff4d6', undefined, 0, t * 8);
+        break;
+      }
+      case 'shard': {
+        const angle = Math.atan2(pr.vy, pr.vx);
+        ctx.translate(pr.x, pr.y);
+        ctx.rotate(angle);
+        glow(ctx, 0, 0, 20, pr.color, 0.45);
+        ctx.beginPath();
+        ctx.moveTo(14, 0);
+        ctx.lineTo(-2, -6.5);
+        ctx.lineTo(-9, 0);
+        ctx.lineTo(-2, 6.5);
+        ctx.closePath();
+        ctx.fillStyle = '#c9f5ff';
+        ctx.fill();
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.6;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        inkLine(ctx, 12, 0, -4, 0, '#ffffff', 2.2);
+        break;
+      }
+      case 'blade': {
+        const angle = Math.atan2(pr.vy, pr.vx);
+        ctx.translate(pr.x, pr.y);
+        ctx.rotate(angle);
+        ctx.save();
+        ctx.rotate(t * 16);
+        glow(ctx, 0, 0, 24, pr.color, 0.45);
+        drawStar(ctx, 0, 0, 12, pr.color, COLORS.ink, 2.8, 0);
+        drawStar(ctx, 0, 0, 6, '#ffffff', undefined, 0, 0.5);
+        ctx.restore();
+        break;
+      }
+      case 'arrow': {
+        const angle = Math.atan2(pr.vy, pr.vx);
+        ctx.translate(pr.x, pr.y);
+        ctx.rotate(angle);
+        inkLine(ctx, -16, 0, 12, 0, COLORS.ink, 5.5);
+        inkLine(ctx, -16, 0, 12, 0, '#d9b382', 3);
+        ctx.beginPath();
+        ctx.moveTo(18, 0);
+        ctx.lineTo(8, -6);
+        ctx.lineTo(8, 6);
+        ctx.closePath();
+        ctx.fillStyle = '#f2f0ff';
+        ctx.fill();
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.4;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        inkLine(ctx, -16, 0, -21, -5, '#9fe9ff', 2.5);
+        inkLine(ctx, -16, 0, -21, 5, '#9fe9ff', 2.5);
+        break;
+      }
+      case 'web': {
+        ctx.translate(pr.x, pr.y);
+        ctx.rotate(t * 4);
+        glow(ctx, 0, 0, 22, '#e8f6ff', 0.5);
+        fillCircle(ctx, 0, 0, 9, '#eaf6ff', COLORS.ink, 2.6);
+        ctx.strokeStyle = '#8aa7c2';
+        ctx.lineWidth = 1.8;
+        inkLine(ctx, -7, 0, 7, 0, '#8aa7c2', 1.8);
+        inkLine(ctx, 0, -7, 0, 7, '#8aa7c2', 1.8);
+        inkLine(ctx, -5, -5, 5, 5, '#8aa7c2', 1.8);
+        inkLine(ctx, 5, -5, -5, 5, '#8aa7c2', 1.8);
+        break;
+      }
+      case 'fireball': {
+        const angle = Math.atan2(pr.vy, pr.vx);
+        ctx.translate(pr.x, pr.y);
+        glow(ctx, 0, 0, 34, '#ff8a3d', 0.7);
+        ctx.rotate(angle);
+        fillEllipse(ctx, -13, 0, 16, 7, '#ff6b3d');
+        fillCircle(ctx, 0, 0, 10, '#ff8a3d', COLORS.ink, 2.8);
+        fillCircle(ctx, 1, 0, 5.5, '#ffe27a');
+        break;
+      }
+      case 'rock': {
+        ctx.translate(pr.x, pr.y);
+        ctx.rotate(t * 4 + pr.seed);
+        fillCircle(ctx, 0, 0, 11, '#8b8f9c', COLORS.ink, 3.5);
+        ctx.beginPath();
+        ctx.moveTo(-4, -5);
+        ctx.lineTo(3, -6);
+        ctx.lineTo(5, 0);
+        ctx.lineTo(-1, 2);
+        ctx.closePath();
+        ctx.fillStyle = '#6b7080';
+        ctx.fill();
+        highlight(ctx, -3, -4, 3, 2, -0.4, 0.4);
+        break;
+      }
+      case 'iceshard': {
+        const angle = Math.atan2(pr.vy, pr.vx);
+        ctx.translate(pr.x, pr.y);
+        ctx.rotate(angle);
+        glow(ctx, 0, 0, 22, '#9fe9ff', 0.5);
+        ctx.beginPath();
+        ctx.moveTo(15, 0);
+        ctx.lineTo(0, -7);
+        ctx.lineTo(-11, 0);
+        ctx.lineTo(0, 7);
+        ctx.closePath();
+        ctx.fillStyle = '#8fe0ff';
+        ctx.fill();
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.8;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        fillEllipse(ctx, 2, 0, 7, 2.5, '#ffffff');
+        break;
+      }
+      case 'hex': {
+        const angle = Math.atan2(pr.vy, pr.vx);
+        ctx.translate(pr.x, pr.y);
+        glow(ctx, 0, 0, 32, '#ff8fc7', 0.65);
+        ctx.rotate(angle);
+        // волнистый хвост
+        ctx.beginPath();
+        ctx.moveTo(-6, 0);
+        ctx.quadraticCurveTo(-18, -7 + Math.sin(t * 14 + pr.seed) * 6, -30, Math.sin(t * 12 + pr.seed) * 5);
+        ctx.strokeStyle = '#ff8fc7';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        fillCircle(ctx, 0, 0, 10, '#ff8fc7', COLORS.ink, 2.8);
+        fillCircle(ctx, 1.5, -1, 5, '#ffe27a');
+        fillCircle(ctx, 0, 0, 2, COLORS.ink);
+        break;
+      }
+      case 'orb':
+      case 'boss_orb': {
+        ctx.translate(pr.x, pr.y);
+        glow(ctx, 0, 0, 28, pr.color, 0.6);
+        fillCircle(ctx, 0, 0, pr.radius, pr.color, COLORS.ink, 3);
+        fillCircle(ctx, -pr.radius * 0.25, -pr.radius * 0.25, pr.radius * 0.4, 'rgba(255,255,255,0.75)');
+        break;
+      }
+      default:
+        fillCircle(ctx, pr.x, pr.y, pr.radius, pr.color, COLORS.ink, 2.5);
+    }
+    ctx.restore();
+  }
+
+  /** Отрисовка врага (полноценные спрайты подключаются из enemyArt.ts в ветке врагов). */
+  protected drawEnemy(ctx: Ctx, enemy: Enemy, t: number): void {
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    groundShadow(ctx, 0, enemy.radius * 0.95, enemy.radius * 1.05, enemy.radius * 0.36, 0.28);
+    ctx.translate(0, -enemy.radius * 0.3);
+    const bob = Math.sin(t * 4 + enemy.seed) * 2;
+    fillEllipse(ctx, 0, bob, enemy.radius, enemy.radius, enemy.isBoss ? '#4b2a7a' : '#66c96b', COLORS.ink, 4);
+    fillCircle(ctx, -enemy.radius * 0.3, -2 + bob, enemy.radius * 0.3, '#ffffff', COLORS.ink, 2.5);
+    fillCircle(ctx, enemy.radius * 0.3, -2 + bob, enemy.radius * 0.3, '#ffffff', COLORS.ink, 2.5);
+    fillCircle(ctx, -enemy.radius * 0.28, -1 + bob, enemy.radius * 0.13, COLORS.ink);
+    fillCircle(ctx, enemy.radius * 0.32, -1 + bob, enemy.radius * 0.13, COLORS.ink);
+    if (enemy.hitFlash > 0) {
+      ctx.globalAlpha = Math.min(0.6, enemy.hitFlash * 3);
+      fillCircle(ctx, 0, bob, enemy.radius + 2, '#ffffff');
+    }
+    ctx.restore();
+    this.drawEnemyHealthBar(ctx, enemy);
+  }
+
+  protected drawEnemyHealthBar(ctx: Ctx, enemy: Enemy): void {
+    if (enemy.isBoss || enemy.hp >= enemy.maxHp) return;
+    const w = Math.max(30, enemy.radius * 2.1);
+    const y = enemy.y - enemy.radius * 1.55 - (enemy.kind === 'golem' ? 20 : 12);
+    ctx.save();
+    fillRoundRect(ctx, enemy.x - w / 2, y, w, 7, 3.5, 'rgba(20, 18, 45, 0.8)', COLORS.ink, 2.2);
+    const ratio = clamp(enemy.hp / enemy.maxHp, 0, 1);
+    if (ratio > 0) {
+      fillRoundRect(ctx, enemy.x - w / 2 + 1.5, y + 1.5, Math.max(2, (w - 3) * ratio), 4, 2, ratio > 0.5 ? '#ff6b6b' : '#ffb347');
+    }
+    ctx.restore();
+  }
 
   // ── Аттракцион (фон меню) ──────────────────────────────────────────────────
 
@@ -199,7 +2376,6 @@ export class Game {
     g.addColorStop(1, `rgba(7, 7, 28, ${0.82 * nightsAlpha})`);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
-    // Лёгкий холодный градиент сверху
     const top = ctx.createLinearGradient(0, 0, 0, h * 0.35);
     top.addColorStop(0, `rgba(28, 30, 78, ${0.32 * nightsAlpha})`);
     top.addColorStop(1, 'rgba(28, 30, 78, 0)');
@@ -207,11 +2383,19 @@ export class Game {
     ctx.fillRect(0, 0, w, h * 0.35);
   }
 
-  get viewport(): { width: number; height: number; dpr: number } {
-    return { width: this.cssW, height: this.cssH, dpr: this.dpr };
+  // ── Отладочные хуки для тестов и балансировки ──────────────────────────────
+
+  debugSpawnTarget(dx = 220, dy = 0, hp = 60, kind: AnyEnemyKind = 'slime'): Enemy {
+    const enemy = this.spawnEnemy(kind, { x: clamp(this.player.x + dx, PLAY_MIN_X, PLAY_MAX_X), y: clamp(this.player.y + dy, PLAY_MIN_Y, PLAY_MAX_Y) });
+    enemy.maxHp = hp;
+    enemy.hp = hp;
+    enemy.speed = 0;
+    enemy.damage = 0;
+    enemy.state = 'target';
+    return enemy;
   }
 
-  get inkColor(): string {
-    return COLORS.ink;
+  debugGainXp(amount: number): void {
+    this.gainXp(amount);
   }
 }
