@@ -35,6 +35,7 @@ import {
   inkLine,
 } from './render/primitives';
 import { angleDiff, clamp, lerp, RNG } from './rng';
+import { drawEnemyArt } from './render/enemyArt';
 import { deriveStats, getNewlyUnlockedAbilities, getUnlockedAbilityIds, rollLevelUpChoices, xpRequired, allAttrsMaxed } from './upgrades';
 import type {
   AnyEnemyKind,
@@ -50,6 +51,7 @@ import type {
   HeroId,
   LevelUpPayload,
   ModeId,
+  Hazard,
   Pickup,
   PlayerState,
   Projectile,
@@ -58,7 +60,7 @@ import type {
   RunStats,
   Vec,
 } from './types';
-import { getEnemyDef, createEnemy, updateEnemyAI } from './enemies';
+import { getEnemyDef, createEnemy, updateEnemyAI, handleEnemyDeath } from './enemies';
 
 interface Firefly {
   x: number;
@@ -135,7 +137,7 @@ export class Game {
   boss: Enemy | null = null;
   projectiles: Projectile[] = [];
   pickups: Pickup[] = [];
-  hazards: DelayedBlast[] = [];
+  hazards: Hazard[] = [];
   blasts: DelayedBlast[] = [];
 
   // ── Внутреннее состояние ───────────────────────────────────────────────────
@@ -455,6 +457,7 @@ export class Game {
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updateBlasts(dt);
+    this.updateHazards(dt);
     this.updatePickups(dt);
 
     // Регенерация
@@ -918,7 +921,7 @@ export class Game {
     return pr;
   }
 
-  protected spawnEnemyProjectile(opts: {
+  spawnEnemyProjectile(opts: {
     kind: ProjectileKind;
     x: number;
     y: number;
@@ -1299,13 +1302,46 @@ export class Game {
     });
   }
 
-  /** Хук смерти обычного врага (особые эффекты видов — в enemies.ts через handleEnemyDeathHook). */
+  /** Хук смерти обычного врага: деление слизней, споры грибов, взрыв поганки и т.д. */
   protected handleEnemyDeath(enemy: Enemy): void {
-    this.handleEnemyDeathHook(enemy);
+    handleEnemyDeath(this, enemy);
   }
 
-  protected handleEnemyDeathHook(_enemy: Enemy): void {
-    // Переопределяется в модуле врагов (деление слизней, споры грибов и т.д.)
+  /** Взрыв врага с задержкой (бомбер, ударная волна босса). */
+  scheduleEnemyBlast(x: number, y: number, radius: number, delay: number, damage: number, source: DelayedBlast['source'], color: string): void {
+    this.blasts.push({
+      id: this.nextId++,
+      source,
+      x,
+      y,
+      radius,
+      delay,
+      maxDelay: Math.max(0.05, delay),
+      damage,
+      color,
+      fromHero: false,
+    });
+  }
+
+  /** Ядовитое облако спор гриба-топтуна. */
+  spawnSporeCloud(x: number, y: number, radius: number, life: number, damagePerSec: number, color: string): void {
+    this.hazards.push({
+      id: this.nextId++,
+      kind: 'spore',
+      x,
+      y,
+      radius,
+      life,
+      maxLife: life,
+      damagePerSec,
+      tickTimer: 0.25,
+      color,
+    });
+  }
+
+  /** Границы игрового поля (для ИИ и спавна). */
+  get playBounds(): { minX: number; maxX: number; minY: number; maxY: number } {
+    return { minX: PLAY_MIN_X, maxX: PLAY_MAX_X, minY: PLAY_MIN_Y, maxY: PLAY_MAX_Y };
   }
 
   // ── Урон игроку и поражение ────────────────────────────────────────────────
@@ -1677,6 +1713,22 @@ export class Game {
     this.blasts = this.blasts.filter((b) => b.delay < 900);
   }
 
+  /** Облака спор и прочие длящиеся опасные зоны. */
+  private updateHazards(dt: number): void {
+    const p = this.player;
+    for (const h of this.hazards) {
+      h.life -= dt;
+      h.tickTimer -= dt;
+      if (h.tickTimer <= 0) {
+        h.tickTimer = 0.55;
+        if (Math.hypot(p.x - h.x, p.y - h.y) <= h.radius + p.radius * 0.35) {
+          this.damagePlayer(h.damagePerSec * 0.55, h.x, h.y);
+        }
+      }
+    }
+    this.hazards = this.hazards.filter((h) => h.life > 0 && h.kind !== 'telegraph');
+  }
+
   private updatePickups(dt: number): void {
     const p = this.player;
     const stats = this.stats;
@@ -2040,6 +2092,132 @@ export class Game {
   }
 
   private drawGroundTelegraphs(ctx: Ctx, t: number): void {
+    // Облака спор грибов
+    for (const h of this.hazards) {
+      const fade = Math.min(1, h.life / 0.6) * Math.min(1, (h.maxLife - h.life) / 0.25 + 0.15);
+      ctx.save();
+      ctx.globalAlpha = 0.24 * fade;
+      fillCircle(ctx, h.x, h.y, h.radius, h.color);
+      ctx.globalAlpha = 0.42 * fade;
+      ctx.fillStyle = '#d7f08c';
+      for (let i = 0; i < 7; i++) {
+        const a = i * 2.1 + h.id;
+        const r = ((t * 14 + i * 19) % (h.radius * 1.5)) * 0.65;
+        const px = h.x + Math.cos(a) * r;
+        const py = h.y + Math.sin(a) * r * 0.8 - 4;
+        ctx.beginPath();
+        ctx.arc(px, py, 3 + (i % 3) * 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 0.55 * fade;
+      ctx.strokeStyle = h.color;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 10]);
+      ctx.lineDashOffset = t * 12;
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, h.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Телеграфы атак врагов
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      if (e.kind === 'hound' && (e.state === 'windup' || e.state === 'dash')) {
+        const la = e.lockedAngle ?? e.facing;
+        ctx.save();
+        const isWindup = e.state === 'windup';
+        ctx.globalAlpha = isWindup ? 0.28 + 0.35 * (1 - clamp(e.timer / 0.62, 0, 1)) : 0.42;
+        ctx.strokeStyle = '#ff5d73';
+        ctx.lineWidth = isWindup ? 5 : 9;
+        ctx.setLineDash(isWindup ? [18, 12] : []);
+        ctx.lineDashOffset = -t * 60;
+        ctx.beginPath();
+        ctx.moveTo(e.x + Math.cos(la) * 22, e.y + Math.sin(la) * 22);
+        ctx.lineTo(e.x + Math.cos(la) * 470, e.y + Math.sin(la) * 470);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (isWindup) {
+          ctx.fillStyle = '#ff5d73';
+          const hx = e.x + Math.cos(la) * 470;
+          const hy = e.y + Math.sin(la) * 470;
+          ctx.beginPath();
+          ctx.moveTo(hx + Math.cos(la) * 18, hy + Math.sin(la) * 18);
+          ctx.lineTo(hx + Math.cos(la + 2.5) * 18, hy + Math.sin(la + 2.5) * 18);
+          ctx.lineTo(hx + Math.cos(la - 2.5) * 18, hy + Math.sin(la - 2.5) * 18);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      if (e.kind === 'leech' && e.state === 'emerge') {
+        const progress = 1 - clamp(e.timer / 0.78, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = 0.35 + 0.35 * (1 - progress);
+        ctx.fillStyle = '#7b5bc9';
+        ctx.beginPath();
+        ctx.ellipse(e.x, e.y + 16, 46 * (0.5 + progress * 0.5), 18 * (0.5 + progress * 0.5), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.8;
+        ctx.strokeStyle = '#d7b6ff';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([8, 7]);
+        ctx.beginPath();
+        ctx.ellipse(e.x, e.y + 16, 52, 22, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (e.kind === 'golem' && e.state === 'slam') {
+        const progress = 1 - clamp(e.timer / 0.72, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = 0.14 + progress * 0.18;
+        fillCircle(ctx, e.x, e.y, 92, '#ffd15c');
+        ctx.globalAlpha = 0.75;
+        ctx.strokeStyle = '#ffd15c';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([12, 9]);
+        ctx.lineDashOffset = -t * 40;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, 92, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 0.6;
+        ctx.strokeStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, Math.max(4, 92 * (1 - progress)), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (e.kind === 'bomber' && e.state === 'fuse') {
+        const progress = 1 - clamp(e.timer / 0.58, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = 0.15 + progress * 0.25;
+        fillCircle(ctx, e.x, e.y, 100, '#ff8a3d');
+        ctx.globalAlpha = 0.8;
+        ctx.strokeStyle = '#ff8a3d';
+        ctx.lineWidth = 5;
+        ctx.setLineDash([10, 8]);
+        ctx.lineDashOffset = -t * 50;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, 100, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (e.kind === 'crow' && e.state === 'summon') {
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.strokeStyle = '#b18cff';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([10, 8]);
+        ctx.lineDashOffset = t * 30;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, 72 + Math.sin(t * 8) * 5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // Взрывы с задержкой (бомбер, метеор, ударная волна, призрачный шаг)
     for (const b of this.blasts) {
       if (b.delay >= 900) continue;
@@ -2285,30 +2463,34 @@ export class Game {
     ctx.restore();
   }
 
-  /** Отрисовка врага (полноценные спрайты подключаются из enemyArt.ts в ветке врагов). */
+  /** Отрисовка врага: фирменный спрайт из enemyArt.ts. */
   protected drawEnemy(ctx: Ctx, enemy: Enemy, t: number): void {
-    ctx.save();
-    ctx.translate(enemy.x, enemy.y);
-    groundShadow(ctx, 0, enemy.radius * 0.95, enemy.radius * 1.05, enemy.radius * 0.36, 0.28);
-    ctx.translate(0, -enemy.radius * 0.3);
-    const bob = Math.sin(t * 4 + enemy.seed) * 2;
-    fillEllipse(ctx, 0, bob, enemy.radius, enemy.radius, enemy.isBoss ? '#4b2a7a' : '#66c96b', COLORS.ink, 4);
-    fillCircle(ctx, -enemy.radius * 0.3, -2 + bob, enemy.radius * 0.3, '#ffffff', COLORS.ink, 2.5);
-    fillCircle(ctx, enemy.radius * 0.3, -2 + bob, enemy.radius * 0.3, '#ffffff', COLORS.ink, 2.5);
-    fillCircle(ctx, -enemy.radius * 0.28, -1 + bob, enemy.radius * 0.13, COLORS.ink);
-    fillCircle(ctx, enemy.radius * 0.32, -1 + bob, enemy.radius * 0.13, COLORS.ink);
-    if (enemy.hitFlash > 0) {
-      ctx.globalAlpha = Math.min(0.6, enemy.hitFlash * 3);
-      fillCircle(ctx, 0, bob, enemy.radius + 2, '#ffffff');
-    }
-    ctx.restore();
+    drawEnemyArt(ctx, enemy, t, this.time);
     this.drawEnemyHealthBar(ctx, enemy);
   }
 
   protected drawEnemyHealthBar(ctx: Ctx, enemy: Enemy): void {
     if (enemy.isBoss || enemy.hp >= enemy.maxHp) return;
-    const w = Math.max(30, enemy.radius * 2.1);
-    const y = enemy.y - enemy.radius * 1.55 - (enemy.kind === 'golem' ? 20 : 12);
+    const heights: Record<string, number> = {
+      slime: 2.1,
+      bat: 1.9,
+      mushroom: 2.5,
+      skeleton: 2.9,
+      ghost: 2.2,
+      spider: 1.9,
+      bomber: 2.6,
+      hound: 1.9,
+      golem: 2.75,
+      imp: 2.5,
+      pumpkin: 2.5,
+      crow: 2.6,
+      frost: 2.35,
+      leech: 1.8,
+      wisp: 2.1,
+    };
+    const factor = heights[enemy.kind] ?? 2.2;
+    const w = Math.max(30, enemy.radius * 2.2);
+    const y = enemy.y - enemy.radius * factor - 10;
     ctx.save();
     fillRoundRect(ctx, enemy.x - w / 2, y, w, 7, 3.5, 'rgba(20, 18, 45, 0.8)', COLORS.ink, 2.2);
     const ratio = clamp(enemy.hp / enemy.maxHp, 0, 1);
