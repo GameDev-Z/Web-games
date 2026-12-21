@@ -250,8 +250,8 @@ export function enemyScaling(mode: ModeId, waveIndex: number): { hpMult: number;
 export function endlessBossScaling(bossNumber: number, waveIndex: number): { hpMult: number; damageMult: number } {
   const k = Math.max(1, bossNumber);
   return {
-    hpMult: (0.65 + 0.38 * (k - 1)) * (1 + 0.04 * waveIndex),
-    damageMult: (1 + 0.08 * waveIndex) * (1 + 0.12 * (k - 1)),
+    hpMult: (0.45 + 0.4 * (k - 1)) * (1 + 0.03 * waveIndex),
+    damageMult: (0.68 + 0.06 * waveIndex) * (1 + 0.11 * (k - 1)),
   };
 }
 

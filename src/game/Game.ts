@@ -141,6 +141,8 @@ export class Game {
   bossSpawned = false;
   bossLoop = 0;
   levelUpChoices: AttrId[] = [];
+  /** Колбэк для звуковых эффектов (подключается из UI). */
+  onSfx?: (name: string) => void;
 
   enemies: Enemy[] = [];
   boss: Enemy | null = null;
@@ -211,6 +213,18 @@ export class Game {
   protected pushLog(message: string): void {
     this.eventLog.push(message);
     if (this.eventLog.length > 40) this.eventLog.shift();
+  }
+
+  protected sfx(name: string): void {
+    this.onSfx?.(name);
+  }
+
+  /** Возвращает игру в режим фона меню (аттракцион). */
+  enterAttract(): void {
+    this.victoryCountdown = -1;
+    this.levelUpChoices = [];
+    this.input.reset();
+    this.state = 'idle';
   }
 
   // ── Жизненный цикл ─────────────────────────────────────────────────────────
@@ -436,6 +450,7 @@ export class Game {
       this.pushLog(`Способность открыта: ${ability.name}`);
       this.emit('ability', { ability });
     }
+    if (newly.length > 0) this.sfx('ability');
 
     p.pendingLevelUps = Math.max(0, p.pendingLevelUps - 1);
     if (p.pendingLevelUps > 0) {
@@ -482,7 +497,14 @@ export class Game {
     }
     this.resolveSeparation();
 
-    this.camera.follow(p.x, p.y, dt);
+    // Камера: в бою с боссом кадрируем так, чтобы оба оставались в поле зрения
+    let camTX = p.x;
+    let camTY = p.y;
+    if (this.boss && this.boss.hp > 0) {
+      camTX += clamp((this.boss.x - p.x) * 0.3, -170, 170);
+      camTY += clamp((this.boss.y - p.y) * 0.3, -150, 150) - 40;
+    }
+    this.camera.follow(camTX, camTY, dt, 6);
   }
 
   // ── Игрок ──────────────────────────────────────────────────────────────────
@@ -614,6 +636,7 @@ export class Game {
       p.dashRecharge = this.dashCooldownBase * (stats.dashCharge ? 0.75 : 1);
     }
     p.invuln = Math.max(p.invuln, 0.3);
+    this.sfx('dash');
     this.fx.ring(p.x, p.y, 52, 0.28, this.hero.colors.accent, 5);
     this.fx.burst(p.x, p.y + 16, 9, {
       colors: [this.hero.colors.accent, '#ffffff', '#b6f5ff'],
@@ -670,6 +693,7 @@ export class Game {
     p.aim = targetAngle;
     p.castFlash = 0.22;
     p.attackCounter++;
+    this.sfx(hero.attackType === 'bolt' ? 'shoot_bolt' : hero.attackType === 'bomb' ? 'shoot_bomb' : hero.attackType === 'shard' ? 'shoot_shard' : hero.attackType === 'slash' ? 'shoot_slash' : 'shoot_chain');
 
     switch (hero.attackType) {
       case 'bolt': {
@@ -1019,6 +1043,7 @@ export class Game {
         const target = this.pickMeteorTarget();
         if (target) {
           p.starfallTimer = 4.5;
+          this.sfx('meteor');
           const radius = 95 * stats.areaMult;
           const dmg = (26 + 3 * arcana) * stats.abilityMult;
           const tx = target.x;
@@ -1075,6 +1100,7 @@ export class Game {
         const targets = this.enemies.filter((e) => e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= radius + e.radius);
         if (targets.length > 0) {
           p.eclipseTimer = 9;
+          this.sfx('eclipse');
           const dmg = (55 + 6 * arcana) * stats.abilityMult;
           for (const enemy of targets) {
             this.damageEnemy(enemy, dmg, p.x, p.y, {
@@ -1142,7 +1168,6 @@ export class Game {
       amount *= 1.18;
     }
     if (enemy.shieldUp) amount *= 0.3;
-    if (enemy.isBoss) amount *= 1; // босс получает полный урон
     amount = Math.max(1, amount);
     const hpBefore = enemy.hp;
     const dealt = Math.min(amount, hpBefore);
@@ -1187,6 +1212,8 @@ export class Game {
       lifeMax: 0.32,
       shape: 'spark',
     });
+    if (opts.crit) this.sfx('crit');
+    else this.sfx('hit');
 
     if (enemy.hp <= 0) {
       this.onEnemyKilled(enemy, opts);
@@ -1257,6 +1284,7 @@ export class Game {
     if (isBoss) {
       this.onBossDefeated(enemy);
     } else {
+      this.sfx('kill');
       this.handleEnemyDeath(enemy);
     }
 
@@ -1367,6 +1395,7 @@ export class Game {
     this.damageTaken += amount;
     p.invuln = 0.5;
     p.hitFlash = 0.3;
+    this.sfx('hurt');
     this.addShake(7, 0.25);
     this.fx.floater(p.x, p.y - 58, `-${Math.round(amount)}`, '#ff6b6b', 25, true);
     this.fx.burst(p.x, p.y - 4, 10, {
@@ -1387,6 +1416,7 @@ export class Game {
         p.phoenixUsed = true;
         p.hp = Math.round(stats.maxHp * 0.5);
         p.invuln = 2.2;
+        this.sfx('phoenix');
         this.screenFlash('#ffd15c', 0.55);
         this.addShake(12, 0.5);
         this.fx.ring(p.x, p.y, 260, 0.75, '#ffd15c', 16, false, 20);
@@ -1520,8 +1550,8 @@ export class Game {
 
   private bossSpawnPoint(): Vec {
     const bx = clamp(this.player.x, PLAY_MIN_X + 130, PLAY_MAX_X - 130);
-    let by = this.player.y - 330;
-    if (by < PLAY_MIN_Y + 140) by = this.player.y + 330;
+    let by = this.player.y - 285;
+    if (by < PLAY_MIN_Y + 140) by = this.player.y + 285;
     by = clamp(by, PLAY_MIN_Y + 140, PLAY_MAX_Y - 140);
     return { x: bx, y: by };
   }
@@ -1546,6 +1576,7 @@ export class Game {
     this.fx.ring(pos.x, pos.y, 180, 0.6, '#ff8fc7', 7, false, 20);
     this.addShake(11, 0.6);
     this.screenFlash('#b18cff', 0.36);
+    this.sfx('bossRoar');
     this.pushLog('Полночь. Пожиратель Сумрака пробудился!');
     this.emit('banner', { title: 'ПОЛНОЧЬ', subtitle: 'Пожиратель Сумрака пробуждается!', tone: 'boss', duration: 3400 });
     this.emit('bossSpawn', { name: BOSS_DEF.name, subtitle: BOSS_DEF.title, isLoop: false, loop: 1 });
@@ -1571,6 +1602,7 @@ export class Game {
     this.fx.ring(pos.x, pos.y, 250, 0.8, bossNumber > 1 ? '#ff8fc7' : '#b18cff', 12, false, 30);
     this.addShake(10, 0.55);
     this.screenFlash('#b18cff', 0.32);
+    this.sfx('bossRoar');
     this.pushLog(`Босс №${bossNumber} вышел на охоту!`);
     this.emit('banner', {
       title: bossNumber === 1 ? 'ПОЛНОЧНЫЙ ГОСТЬ' : `КРУГ ${bossNumber}: ТЕНЬ ВЕРНУЛАСЬ`,
@@ -1588,6 +1620,7 @@ export class Game {
 
   /** Вызывается ИИ босса при переходе во вторую фазу. */
   triggerBossEnrage(boss: Enemy): void {
+    this.sfx('bossRoar');
     this.screenFlash('#ff5d73', 0.48);
     this.addShake(10, 0.5);
     this.fx.ring(boss.x, boss.y, 280, 0.75, '#ff5d73', 16, false, 40);
@@ -1648,6 +1681,7 @@ export class Game {
     this.boss = null;
     this.bossSpawned = false;
     this.pushLog(`Босс повержен (круг ${loop})!`);
+    this.sfx('bossDefeat');
 
     // Салют в честь победы
     this.screenFlash('#ffe27a', 0.55);
@@ -1723,6 +1757,16 @@ export class Game {
   /** Оставшееся время до финального босса в сюжетном режиме. */
   get storyTimeLeft(): number {
     return storyTimeLeft(this.time);
+  }
+
+  /** Текущий счёт без победного бонуса (для HUD). */
+  get liveScore(): number {
+    return Math.round(this.time * 2.5 + this.kills * 12 + (this.player?.level ?? 1) * 65 + this.bossKills * 500);
+  }
+
+  /** Сколько секунд осталось до следующего босса в бесконечном режиме. */
+  get nextBossIn(): number {
+    return Math.max(0, this.endlessBossTimer - this.time);
   }
 
   // ── Обновление врагов, снарядов, взрывов, подборов ─────────────────────────
@@ -1871,6 +1915,7 @@ export class Game {
     const y = pr.y;
     const radius = pr.radius;
     const color = '#ffb347';
+    this.sfx('explosion');
     this.addShake(5, 0.2);
     this.fx.ring(x, y, radius, 0.42, color, 8);
     this.fx.ring(x, y, radius * 0.7, 0.3, '#fff4d6', 5);
@@ -1949,6 +1994,7 @@ export class Game {
         }
       } else {
         // Вражеский взрыв (бомбер, ударная волна босса)
+        this.sfx('explosion');
         this.fx.ring(b.x, b.y, b.radius, 0.42, b.color, 9);
         this.fx.ring(b.x, b.y, b.radius * 0.65, 0.3, '#fff4d6', 5);
         this.fx.burst(b.x, b.y, b.source === 'bomber' ? 20 : 28, {
@@ -2016,6 +2062,7 @@ export class Game {
         }
       }
       if (Math.hypot(p.x - pk.x, p.y - pk.y) <= 24) {
+        this.sfx('pickup');
         this.gainXp(pk.value * stats.xpMult);
         if (pk.heal > 0) p.hp = Math.min(stats.maxHp, p.hp + pk.heal);
         if (stats.starMagnet) p.hp = Math.min(stats.maxHp, p.hp + 1);
@@ -2056,6 +2103,7 @@ export class Game {
       }
     }
     if (leveled) {
+      this.sfx('levelup');
       this.fx.ring(p.x, p.y, 120, 0.55, '#7ef0ff', 7);
       this.fx.burst(p.x, p.y, 20, {
         colors: ['#7ef0ff', '#ffe27a', '#ffffff'],
@@ -2162,6 +2210,7 @@ export class Game {
   protected defeat(): void {
     if (this.state === 'defeat' || this.state === 'victory') return;
     this.score = this.getScore(false);
+    this.sfx('defeat');
     this.setState('defeat');
     this.input.reset();
     this.emit('defeat', this.buildStats(false));
@@ -2170,6 +2219,7 @@ export class Game {
   protected victory(): void {
     if (this.state === 'victory' || this.state === 'defeat') return;
     this.score = this.getScore(true);
+    this.sfx('victory');
     this.screenFlash('#ffe27a', 0.7);
     this.setState('victory');
     this.input.reset();
@@ -2293,6 +2343,20 @@ export class Game {
     // Экранные эффекты
     const nightAlpha = this.getNightAlpha();
     this.drawScreenMood(ctx, nightAlpha);
+
+    // Лёгкие ночные искры-пылинки в экранных координатах (атмосфера, не мешают игре)
+    if (this.state !== 'victory' && this.state !== 'defeat') {
+      ctx.save();
+      for (let i = 0; i < 9; i++) {
+        const px = ((Math.sin(t * (0.11 + i * 0.017) + i * 1.9) * 0.5 + 0.5) * w + i * 97) % w;
+        const py = ((Math.cos(t * (0.09 + i * 0.013) + i * 2.7) * 0.5 + 0.5) * h + i * 53) % h;
+        const pulse = 0.3 + 0.3 * (Math.sin(t * 1.7 + i * 2.1) * 0.5 + 0.5);
+        ctx.globalAlpha = pulse;
+        glow(ctx, px, py, 22, i % 3 === 0 ? '#8fe9ff' : '#ffe27a', 0.55);
+        fillCircle(ctx, px, py, 1.7, i % 3 === 0 ? '#d7f7ff' : '#fff6c9');
+      }
+      ctx.restore();
+    }
 
     if (this.player.hp > 0 && this.player.hp / this.stats.maxHp < 0.3) {
       const pulse = 0.22 + Math.sin(t * 6) * 0.1;
@@ -2920,5 +2984,21 @@ export class Game {
 
   debugGainXp(amount: number): void {
     this.gainXp(amount);
+  }
+
+  debugSetTime(seconds: number): void {
+    this.time = Math.max(0, seconds);
+  }
+
+  debugSpawnBoss(): void {
+    if (this.boss || this.bossSpawned) return;
+    if (this.mode === 'story') this.spawnStoryBoss();
+    else this.spawnEndlessBoss();
+  }
+
+  debugKillBoss(): void {
+    if (this.boss) {
+      this.damageEnemy(this.boss, 999999, this.player.x, this.player.y, { source: 'ability' });
+    }
   }
 }

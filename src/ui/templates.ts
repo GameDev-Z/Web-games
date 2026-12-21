@@ -1,0 +1,644 @@
+import { HERO_LIST, HEROES } from '../game/heroes';
+import { ATTR_DEFS, ABILITIES, ATTR_LIST, describeNextThreshold, getThresholdStatus } from '../game/upgrades';
+import { ALL_ENEMY_DEFS, BOSS_DEF, ENEMY_DEF_LIST } from '../game/enemies';
+import { STORY_WAVE_COUNT } from '../game/constants';
+import type { AbilityId, AttrId, EnemyDef, HeroDef, HeroId, ModeId, RunStats } from '../game/types';
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Иконки (inline SVG, наследуют цвет текста)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type IconName =
+  | 'play'
+  | 'pause'
+  | 'book'
+  | 'help'
+  | 'music'
+  | 'musicOff'
+  | 'sound'
+  | 'soundOff'
+  | 'back'
+  | 'home'
+  | 'refresh'
+  | 'sun'
+  | 'moon'
+  | 'infinity'
+  | 'flame'
+  | 'trophy'
+  | 'clock'
+  | 'skull'
+  | 'star'
+  | 'heart'
+  | 'spark'
+  | 'sword'
+  | 'check'
+  | 'close';
+
+const ICONS: Record<IconName, string> = {
+  play: '<path d="M8 5.2v13.6L19.5 12z" fill="currentColor" stroke="none"/>',
+  pause: '<rect x="6" y="5" width="4.2" height="14" rx="1.4" fill="currentColor" stroke="none"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.4" fill="currentColor" stroke="none"/>',
+  book: '<path d="M4 5.5c2.8-.9 5.6-.8 8 .8 2.4-1.6 5.2-1.7 8-.8v13.2c-2.8-.8-5.6-.7-8 .8-2.4-1.5-5.2-1.6-8-.8z"/><path d="M12 6.3v13.2"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.4 9.2a2.7 2.7 0 1 1 4 2.4c-.9.5-1.4 1-1.4 2"/><circle cx="12" cy="17" r="1" fill="currentColor" stroke="none"/>',
+  music: '<path d="M9 18V6.5l10-2.2V16"/><circle cx="6.5" cy="18" r="2.6"/><circle cx="16.5" cy="16" r="2.6"/>',
+  musicOff: '<path d="M9 18V6.5l10-2.2V16"/><circle cx="6.5" cy="18" r="2.6"/><circle cx="16.5" cy="16" r="2.6"/><path d="M3 3l18 18" stroke-width="2.8"/>',
+  sound: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18.2 6.4a8 8 0 0 1 0 11.2"/>',
+  soundOff: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5" stroke-width="2.8"/>',
+  back: '<path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/>',
+  home: '<path d="M4 11.5L12 4l8 7.5"/><path d="M6.2 10v9.5h11.6V10"/><path d="M10 19.5v-5h4v5"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.5-3.5L4 9"/><path d="M4 4.5V9h4.5"/><path d="M4 13a8 8 0 0 0 14.5 3.5L20 15"/><path d="M20 19.5V15h-4.5"/>',
+  sun: '<circle cx="12" cy="12" r="4.4" fill="currentColor" stroke="none"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8"/>',
+  moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+  infinity: '<path d="M7.2 8.2c-2.3 0-4.2 1.7-4.2 3.8s1.9 3.8 4.2 3.8c3.2 0 6.4-7.6 9.6-7.6 2.3 0 4.2 1.7 4.2 3.8s-1.9 3.8-4.2 3.8c-3.2 0-6.4-7.6-9.6-7.6z"/>',
+  flame: '<path d="M12 3c1 3.2 4.8 5 4.8 9.2A4.8 4.8 0 0 1 12 17a4.8 4.8 0 0 1-4.8-4.8c0-1.6.7-2.7 1.5-3.8.3 1.3 1 2 1.9 2.4C10.4 8 11 5.4 12 3z"/><path d="M10 21h4"/>',
+  trophy: '<path d="M7 4h10v4.5a5 5 0 0 1-10 0z"/><path d="M7 6H4v1.5A3.5 3.5 0 0 0 7.5 11M17 6h3v1.5A3.5 3.5 0 0 1 16.5 11"/><path d="M12 13.5V18M8.5 21h7M9.5 18h5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.3l3.4 2"/>',
+  skull: '<path d="M12 3.5c-4.4 0-7.5 3-7.5 7.2 0 2.4 1.1 4.2 3 5.4V19h9v-2.9c1.9-1.2 3-3 3-5.4 0-4.2-3.1-7.2-7.5-7.2z"/><circle cx="9" cy="11" r="1.6" fill="currentColor" stroke="none"/><circle cx="15" cy="11" r="1.6" fill="currentColor" stroke="none"/><path d="M10.5 19v2M13.5 19v2"/>',
+  star: '<path d="M12 3.2l2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.6l6.1-.9z" fill="currentColor" stroke="none"/>',
+  heart: '<path d="M12 20s-7.5-4.4-7.5-9.6A4.2 4.2 0 0 1 12 7.4a4.2 4.2 0 0 1 7.5 3C19.5 15.6 12 20 12 20z" fill="currentColor" stroke="none"/>',
+  spark: '<path d="M12 2.8l2 6.6 6.8 2.1-6.8 2.1-2 6.6-2-6.6-6.8-2.1 6.8-2.1z" fill="currentColor" stroke="none"/>',
+  sword: '<path d="M19.5 4.5l-9 9M14 4.5h5.5V10M7 12l5 5M4.5 14.5l5 5M11.2 12.8l-5.4 5.4"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 6.5"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+};
+
+export function icon(name: IconName, cls = ''): string {
+  return `<svg class="ic ${cls}" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+}
+
+export function formatScore(n: number): string {
+  return Math.max(0, Math.round(n)).toLocaleString('ru-RU');
+}
+
+export function formatTime(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function modeLabel(mode: ModeId): string {
+  return mode === 'story' ? 'Сюжетный режим' : 'Бесконечный режим';
+}
+
+function difficultyLabel(d: number): string {
+  return d <= 1 ? 'Легко' : d === 2 ? 'Средне' : 'Сложно';
+}
+
+function threatLabel(t: number): string {
+  return ['Безобидный', 'Кусачий', 'Опасный', 'Свирепый', 'Кошмарный'][Math.max(1, Math.min(5, t)) - 1];
+}
+
+export function soundButtons(musicEnabled: boolean, soundEnabled: boolean): string {
+  return `
+    <button class="icon-btn ${musicEnabled ? 'is-on' : 'is-off'}" data-action="toggle-music" aria-label="Музыка" aria-pressed="${musicEnabled}" title="${musicEnabled ? 'Выключить музыку' : 'Включить музыку'}">${icon(musicEnabled ? 'music' : 'musicOff')}</button>
+    <button class="icon-btn ${soundEnabled ? 'is-on' : 'is-off'}" data-action="toggle-sound" aria-label="Звуки" aria-pressed="${soundEnabled}" title="${soundEnabled ? 'Выключить звуки' : 'Включить звуки'}">${icon(soundEnabled ? 'sound' : 'soundOff')}</button>
+  `;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Главное меню
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface MenuParams {
+  storyBest: number;
+  endlessBest: number;
+  musicEnabled: boolean;
+  soundEnabled: boolean;
+}
+
+export function menuTemplate(p: MenuParams): string {
+  const showcaseOrder: HeroId[] = ['vyuga', 'bum', 'klyk', 'iskra', 'molfar'];
+  return `
+  <section class="screen screen--menu" data-screen="menu">
+    <div class="menu-decor" aria-hidden="true">
+      <span class="decor-star ds-1">✦</span>
+      <span class="decor-star ds-2">✦</span>
+      <span class="decor-star ds-3">✧</span>
+      <span class="decor-star ds-4">✦</span>
+      <span class="decor-spark ds-5"></span>
+      <span class="decor-spark ds-6"></span>
+      <span class="decor-leaf dl-1"></span>
+      <span class="decor-leaf dl-2"></span>
+    </div>
+    <div class="menu-shell">
+      <div class="menu-left">
+        <div class="eyebrow"><span class="eyebrow-dot"></span> Мультяшный рогалик-выживание</div>
+        <h1 class="game-logo" aria-label="Сумрак"><span class="logo-sun"></span><span class="logo-line">СУМ</span><span class="logo-line logo-line--accent">РАК</span></h1>
+        <p class="game-tagline">Рассвет не наступит сам.</p>
+        <p class="menu-desc">Пять отважных героев, пятнадцать тварей из ночного леса и один очень голодный Пожиратель Сумрака. Держись до рассвета, прокачивай атрибуты и открывай способности!</p>
+        <div class="menu-actions">
+          <button class="btn btn--primary btn--mode" data-action="select-mode" data-mode="story">
+            <span class="btn-ic btn-ic--round">${icon('play')}</span>
+            <span class="btn-body"><strong>Сюжетный режим</strong><small>5 минут до полуночи · финальный босс</small></span>
+            <span class="btn-arrow">›</span>
+          </button>
+          <button class="btn btn--endless btn--mode" data-action="select-mode" data-mode="endless">
+            <span class="btn-ic btn-ic--round">${icon('infinity')}</span>
+            <span class="btn-body"><strong>Бесконечный режим</strong><small>Волны без конца · босс каждые 5 волн</small></span>
+            <span class="btn-arrow">›</span>
+          </button>
+          <div class="menu-secondary">
+            <button class="btn btn--ghost" data-action="open-bestiary">${icon('book')} <span>Бестиарий</span> <span class="pill">15 + 1</span></button>
+            <button class="btn btn--ghost" data-action="open-howto">${icon('help')} <span>Как играть</span></button>
+          </div>
+        </div>
+        <div class="menu-records">
+          <div class="record-chip"><span class="record-ic">${icon('trophy')}</span><div><span class="record-label">Лучший счёт · Сюжет</span><strong>${formatScore(p.storyBest)}</strong></div></div>
+          <div class="record-chip"><span class="record-ic record-ic--endless">${icon('flame')}</span><div><span class="record-label">Лучший счёт · Бесконечный</span><strong>${formatScore(p.endlessBest)}</strong></div></div>
+        </div>
+      </div>
+      <div class="menu-showcase" aria-hidden="true">
+        <div class="showcase-moon"></div>
+        <div class="showcase-glow"></div>
+        <div class="showcase-dais"></div>
+        <div class="showcase-heroes">
+          ${showcaseOrder
+            .map((id, i) => {
+              const h = HEROES[id];
+              return `<div class="showcase-hero showcase-hero--${i + 1}" style="--hc:${h.colors.ui}">
+                <div class="showcase-halo"></div>
+                <canvas data-hero-portrait="${id}" aria-hidden="true"></canvas>
+              </div>`;
+            })
+            .join('')}
+        </div>
+        <div class="showcase-facts">
+          <div class="fact fact--1"><strong>5</strong><span>героев</span></div>
+          <div class="fact fact--2"><strong>15</strong><span>монстров</span></div>
+          <div class="fact fact--3"><strong>12</strong><span>способностей</span></div>
+        </div>
+        <div class="showcase-caption"><span class="showcase-caption-line"></span> Ночь близко. Герои уже в сборе.</div>
+      </div>
+    </div>
+    <div class="menu-footer">
+      <span class="menu-version">СУМРАК · v1.0 · сделано с любовью к ночным забегам</span>
+      <div class="sound-toggles">${soundButtons(p.musicEnabled, p.soundEnabled)}</div>
+    </div>
+  </section>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Выбор героя
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface HeroSelectParams {
+  mode: ModeId;
+  selectedHero: HeroId;
+  musicEnabled: boolean;
+  soundEnabled: boolean;
+}
+
+export function heroSelectTemplate(p: HeroSelectParams): string {
+  return `
+  <section class="screen screen--select" data-screen="hero-select">
+    <div class="select-topbar">
+      <button class="btn btn--ghost btn--icon-text" data-action="back-menu">${icon('back')} <span>В меню</span></button>
+      <div class="select-mode-chip select-mode-chip--${p.mode}">
+        ${icon(p.mode === 'story' ? 'flame' : 'infinity')} <span>${modeLabel(p.mode)}</span>
+      </div>
+      <div class="sound-toggles">${soundButtons(p.musicEnabled, p.soundEnabled)}</div>
+    </div>
+    <div class="select-inner">
+      <header class="select-header">
+        <div>
+          <p class="eyebrow">${p.mode === 'story' ? 'Сюжетный режим' : 'Бесконечный режим'}</p>
+          <h2>Выбери героя</h2>
+        </div>
+        <p class="select-lead">${
+          p.mode === 'story'
+            ? 'Продержись 5 минут, победи Пожирателя Сумрака и верни рассвет. Ошибки прощаются — до первого рассвета.'
+            : 'Никакого финиша: каждая волна сильнее, а босс возвращается каждые 5 волн. Сколько ты протянешь?'
+        }</p>
+      </header>
+      <div class="hero-cards" role="listbox" aria-label="Выбор героя">
+        ${HERO_LIST.map((hero) => heroCardTemplate(hero, hero.id === p.selectedHero)).join('')}
+      </div>
+      <div class="hero-detail" data-hero-detail>${heroDetailHtml(p.selectedHero, p.mode)}</div>
+    </div>
+  </section>`;
+}
+
+function heroCardTemplate(hero: HeroDef, selected: boolean): string {
+  return `
+    <button class="hero-card ${selected ? 'is-selected' : ''}" style="--hero-color:${hero.colors.ui};--hero-secondary:${hero.colors.secondary}" data-action="pick-hero" data-hero="${hero.id}" role="option" aria-selected="${selected}">
+      <span class="hero-card-check">${icon('star')}</span>
+      <div class="hero-card-art"><canvas data-hero-portrait="${hero.id}" aria-hidden="true"></canvas></div>
+      <div class="hero-card-info">
+        <strong class="hero-card-name">${hero.name}</strong>
+        <span class="hero-card-role">${hero.role}</span>
+      </div>
+      <div class="hero-card-meta">
+        <span class="hero-diff" title="Сложность: ${difficultyLabel(hero.difficulty)}">${'<i class="on"></i>'.repeat(hero.difficulty)}${'<i></i>'.repeat(3 - hero.difficulty)}</span>
+        <span class="hero-card-tag">${hero.tags[0]}</span>
+      </div>
+    </button>`;
+}
+
+export function heroDetailHtml(heroId: HeroId, mode: ModeId): string {
+  const hero = HEROES[heroId];
+  return `
+    <div class="hero-detail-grid">
+      <div class="detail-card detail-card--weapon" style="--hero-color:${hero.colors.ui}">
+        <span class="detail-kicker">${icon('sword')} Оружие</span>
+        <h3>${hero.weaponName}</h3>
+        <p>${hero.weaponDesc}</p>
+        <div class="detail-tags">${hero.tags.map((t) => `<span>${t}</span>`).join('')}</div>
+      </div>
+      <div class="detail-card detail-card--passive" style="--hero-color:${hero.colors.ui}">
+        <span class="detail-kicker">${icon('spark')} Личная особенность</span>
+        <h3>${hero.passiveName}</h3>
+        <p>${hero.passiveDesc}</p>
+        <div class="detail-diff">Сложность: <strong>${difficultyLabel(hero.difficulty)}</strong></div>
+      </div>
+      <div class="detail-card detail-card--attrs" style="--hero-color:${hero.colors.ui}">
+        <span class="detail-kicker">Стартовые атрибуты</span>
+        <div class="start-attrs">
+          ${ATTR_LIST.map((attr) => {
+            const val = hero.startAttrs[attr.id];
+            return `<div class="start-attr" style="--attr-color:${attr.color}">
+              <span class="start-attr-name"><i>${attr.icon}</i>${attr.name}</span>
+              <span class="pip-row">${Array.from({ length: 10 }, (_, i) => `<i class="pip ${i < val ? 'is-on' : ''} ${[3, 6, 10].includes(i + 1) ? 'is-th' : ''}"></i>`).join('')}</span>
+              <strong class="start-attr-val">${val}</strong>
+            </div>`;
+          }).join('')}
+        </div>
+        <p class="detail-note">На 3, 6 и 10 очках атрибута открываются способности.</p>
+      </div>
+    </div>
+    <div class="select-footer">
+      <div class="select-hint">
+        <span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span> движение
+        <span class="dot">·</span> <kbd>Пробел</kbd> рывок
+        <span class="dot">·</span> атака автоматическая
+      </div>
+      <button class="btn btn--primary btn--start" data-action="start-run">
+        <span class="btn-ic btn-ic--round">${icon('play')}</span>
+        <span class="btn-body"><strong>В бой!</strong><small>${hero.name} · ${mode === 'story' ? 'Сюжетный режим' : 'Бесконечный режим'}</small></span>
+        <span class="btn-arrow">›</span>
+      </button>
+    </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Бестиарий
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function bestiaryTemplate(musicEnabled: boolean, soundEnabled: boolean): string {
+  return `
+  <section class="screen screen--page screen--bestiary" data-screen="bestiary">
+    <div class="page-topbar">
+      <button class="btn btn--ghost btn--icon-text" data-action="back">${icon('back')} <span>Назад</span></button>
+      <div class="sound-toggles">${soundButtons(musicEnabled, soundEnabled)}</div>
+    </div>
+    <div class="page-inner">
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">Полевой дневник охотника</p>
+          <h2>Бестиарий</h2>
+        </div>
+        <p class="page-lead">15 тварей, которые выйдут на охоту до рассвета, и один Пожиратель Сумрака. Изучи их повадки — и ночь не застанет врасплох.</p>
+      </header>
+      <div class="bestiary-summary">
+        <div class="summary-chip"><strong>15</strong><span>тварей</span></div>
+        <div class="summary-chip"><strong>1</strong><span>босс</span></div>
+        <div class="summary-chip"><strong>${STORY_WAVE_COUNT}</strong><span>волн в сюжете</span></div>
+        <div class="summary-monsters" aria-hidden="true">${ENEMY_DEF_LIST.map((e) => `<span style="background:${e.color}"></span>`).join('')}</div>
+      </div>
+      <div class="bestiary-grid">
+        ${ENEMY_DEF_LIST.map((def) => enemyCardTemplate(def)).join('')}
+      </div>
+      <div class="bestiary-boss-wrap">
+        ${enemyCardTemplate(BOSS_DEF, true)}
+      </div>
+    </div>
+  </section>`;
+}
+
+function threatPips(threat: number, color: string): string {
+  return `<span class="threat-pips" style="--tc:${color}">${Array.from({ length: 5 }, (_, i) => `<i class="${i < threat ? 'is-on' : ''}"></i>`).join('')}</span><span class="threat-text">${threatLabel(threat)}</span>`;
+}
+
+function enemyCardTemplate(def: EnemyDef, boss = false): string {
+  if (boss) {
+    return `
+      <article class="enemy-card enemy-card--boss" style="--enemy-color:${def.color}">
+        <div class="boss-card-art">
+          <span class="boss-crown">${icon('star')} ФИНАЛЬНЫЙ БОСС</span>
+          <canvas data-enemy-portrait="${def.kind}" aria-hidden="true"></canvas>
+        </div>
+        <div class="boss-card-body">
+          <span class="enemy-wave">Сюжет · волна ${def.unlockWave} · бесконечный режим · каждые 5 волн</span>
+          <h3>${def.name}</h3>
+          <p class="boss-card-sub">${def.title}</p>
+          <div class="enemy-feature"><span>Особенность</span><p>${def.feature}</p></div>
+          <p class="enemy-desc">${def.description}</p>
+          <div class="enemy-card-foot">
+            <span class="enemy-threat">${threatPips(def.threat, def.color)}</span>
+            <span class="enemy-hp">${def.hp} HP</span>
+          </div>
+        </div>
+      </article>`;
+  }
+  return `
+    <article class="enemy-card" style="--enemy-color:${def.color}">
+      <div class="enemy-card-top">
+        <div class="enemy-portrait"><canvas data-enemy-portrait="${def.kind}" aria-hidden="true"></canvas></div>
+        <div class="enemy-heading">
+          <span class="enemy-wave">с волны ${def.unlockWave}</span>
+          <h3>${def.name}</h3>
+          <p class="enemy-title">${def.title}</p>
+          <div class="enemy-threat">${threatPips(def.threat, def.color)}</div>
+        </div>
+      </div>
+      <div class="enemy-feature"><span>Особенность</span><p>${def.feature}</p></div>
+      <p class="enemy-desc">${def.description}</p>
+      <div class="enemy-card-foot"><span>${icon('skull')} ${def.hp} HP</span><span>${icon('spark')} ${def.xp} опыта</span></div>
+    </article>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Как играть
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): string {
+  return `
+  <section class="screen screen--page screen--howto" data-screen="howto">
+    <div class="page-topbar">
+      <button class="btn btn--ghost btn--icon-text" data-action="back">${icon('back')} <span>Назад</span></button>
+      <div class="sound-toggles">${soundButtons(musicEnabled, soundEnabled)}</div>
+    </div>
+    <div class="page-inner howto-inner">
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">Шпаргалка охотника</p>
+          <h2>Как играть</h2>
+        </div>
+        <p class="page-lead">Всё просто: двигайся, уворачивайся, собирай опыт и выбирай, каким героем станешь к рассвету. Атака — автоматическая.</p>
+      </header>
+      <div class="howto-grid">
+        <article class="howto-card howto-card--controls">
+          <h3>${icon('sword')} Управление</h3>
+          <ul class="key-list">
+            <li><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>или <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> — движение</span></li>
+            <li><span class="keys"><kbd>Пробел</kbd></span><span>или <kbd>Shift</kbd> — рывок в сторону движения</span></li>
+            <li><span class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span><span>— выбор карточки при повышении уровня</span></li>
+            <li><span class="keys"><kbd>Esc</kbd></span><span>или <kbd>P</kbd> — пауза</span></li>
+          </ul>
+          <p class="howto-note">Герой сам целится в ближайшего врага и атакует. Твоя задача — двигаться, уворачиваться от снарядов и вовремя жать рывок: во время него ты неуязвим.</p>
+        </article>
+        <article class="howto-card howto-card--flow">
+          <h3>${icon('spark')} Путь к рассвету</h3>
+          <ol class="flow-list">
+            <li><strong>Собирай искры опыта</strong> из поверженных врагов — они летят к тебе сами, если подойти ближе.</li>
+            <li><strong>Повышай уровень</strong> и выбирай одно из трёх очков атрибутов: Силу, Ловкость, Живучесть или Магию.</li>
+            <li><strong>Открывай способности</strong> на 3, 6 и 10 очках каждого атрибута — всего их 12.</li>
+            <li><strong>Сюжет:</strong> 12 волн за 5 минут, затем бой с Пожирателем Сумрака. Победа завершает забег рассветом.</li>
+            <li><strong>Бесконечный режим:</strong> волны растут без предела, а босс возвращается каждые 5 волн и становится сильнее.</li>
+          </ol>
+        </article>
+        <article class="howto-card howto-card--tips">
+          <h3>${icon('flame')} Советы бывалого</h3>
+          <p><strong>Красные зоны и полосы</strong> — телеграфы атак. У псов и босса это рывок, у голема — град камней, у поганки — взрыв.</p>
+          <p><strong>Призрак</strong> неуязвим в тумане, <strong>тыквенный рыцарь</strong> получает лишь 30% урона под щитом, а <strong>слизни</strong> делятся пополам.</p>
+          <p><strong>Комбинируй атрибуты:</strong> Сила 6 даёт дополнительный снаряд, Ловкость 3 — второй рывок, Живучесть 10 — возрождение Феникса, Магия 10 — нова Затмения.</p>
+        </article>
+      </div>
+      <h3 class="howto-subtitle">Атрибуты и способности на порогах</h3>
+      <div class="howto-attrs">
+        ${ATTR_LIST.map((attr) => {
+          const status = getThresholdStatus(attr.id, 0);
+          return `<article class="howto-attr" style="--attr-color:${attr.color}">
+            <header class="howto-attr-head">
+              <span class="howto-attr-ic">${attr.icon}</span>
+              <div><h4>${attr.name}</h4><span>Каждый пункт: ${attr.perPoint}</span></div>
+            </header>
+            <div class="howto-ability-list">
+              ${status
+                .map(
+                  ({ ability }) => `<div class="howto-ability">
+                    <span class="howto-threshold">${ability.threshold}</span>
+                    <div><strong>${ability.name}</strong><p>${ability.description}</p></div>
+                  </div>`,
+                )
+                .join('')}
+            </div>
+          </article>`;
+        }).join('')}
+      </div>
+      <div class="howto-footer">
+        <div class="howto-footer-tip">${icon('heart')} Не переживай, если не вышло с первого раза: каждый забег делает тебя чуть опытнее.</div>
+        <button class="btn btn--primary" data-action="back">${icon('check')} <span>Понятно!</span></button>
+      </div>
+    </div>
+  </section>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Модалки: повышение уровня, пауза
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function levelUpTemplate(level: number, choices: AttrId[], attrs: Record<AttrId, number>): string {
+  return `
+    <div class="modal-backdrop modal-backdrop--levelup">
+      <div class="modal levelup-modal" role="dialog" aria-modal="true" aria-label="Повышение уровня">
+        <div class="levelup-head">
+          <span class="levelup-badge">${icon('star')} Уровень ${level}</span>
+          <h2>Выбери, что усилить</h2>
+          <p>Одно очко — один атрибут. На 3, 6 и 10 очках открываются новые способности.</p>
+        </div>
+        <div class="levelup-cards levelup-cards--${choices.length}">
+          ${choices.map((id, idx) => levelUpCard(id, idx, attrs[id])).join('')}
+        </div>
+        <div class="levelup-foot">Нажми <kbd>1</kbd> <kbd>2</kbd> или <kbd>3</kbd> — или кликни по карточке</div>
+      </div>
+    </div>`;
+}
+
+function levelUpCard(id: AttrId, index: number, value: number): string {
+  const attr = ATTR_DEFS[id];
+  const next = describeNextThreshold(id, value);
+  const willUnlock = next?.reachesNow;
+  return `
+    <button class="levelup-card ${willUnlock ? 'will-unlock' : ''}" style="--attr-color:${attr.color}" data-action="pick-attr" data-attr="${id}">
+      <span class="levelup-key">${index + 1}</span>
+      <div class="levelup-card-head">
+        <span class="levelup-icon">${attr.icon}</span>
+        <div class="levelup-title">
+          <span class="levelup-attr">${attr.name}</span>
+          <span class="levelup-value">${value} <i>→</i> <strong>${value + 1}</strong></span>
+        </div>
+      </div>
+      <div class="levelup-pips" aria-hidden="true">
+        ${Array.from({ length: 10 }, (_, i) => `<i class="${i < value + 1 ? 'is-on' : ''} ${[3, 6, 10].includes(i + 1) ? 'is-th' : ''} ${i + 1 === value + 1 ? 'is-new' : ''}"></i>`).join('')}
+      </div>
+      <p class="levelup-perpoint">${attr.perPoint}</p>
+      <div class="levelup-next ${willUnlock ? 'is-now' : ''}">
+        ${
+          next
+            ? `<span class="levelup-next-label">${willUnlock ? `${icon('spark')} Откроется сейчас!` : `Способность на ${next.threshold} очках`}</span>
+               <div class="levelup-next-ability">
+                 <span class="ability-gem">${next.ability.icon}</span>
+                 <div><strong>${next.ability.name}</strong><p>${next.ability.description}</p></div>
+               </div>`
+            : `<span class="levelup-next-label">Ветка освоена</span><p class="levelup-maxed">Все способности этого атрибута уже открыты. Каждое очко продолжает усиливать героя.</p>`
+        }
+      </div>
+    </button>`;
+}
+
+export interface PauseParams {
+  hero: HeroDef;
+  mode: ModeId;
+  time: number;
+  kills: number;
+  level: number;
+  score: number;
+  waveLabel: string;
+  musicEnabled: boolean;
+  soundEnabled: boolean;
+}
+
+export function pauseTemplate(p: PauseParams): string {
+  return `
+    <div class="modal-backdrop modal-backdrop--pause">
+      <div class="modal pause-modal" role="dialog" aria-modal="true" aria-label="Пауза">
+        <div class="pause-head">
+          <span class="eyebrow">Передышка</span>
+          <h2>Пауза</h2>
+          <p>${p.hero.name} · ${modeLabel(p.mode)} · ${p.waveLabel}</p>
+        </div>
+        <div class="pause-stats">
+          <div><span>Время</span><strong>${formatTime(p.time)}</strong></div>
+          <div><span>Убито</span><strong>${p.kills}</strong></div>
+          <div><span>Уровень</span><strong>${p.level}</strong></div>
+          <div><span>Очки</span><strong>${formatScore(p.score)}</strong></div>
+        </div>
+        <div class="pause-actions">
+          <button class="btn btn--primary" data-action="resume">${icon('play')} <span>Продолжить</span> <kbd>Esc</kbd></button>
+          <button class="btn btn--soft" data-action="restart">${icon('refresh')} <span>Начать заново</span></button>
+          <button class="btn btn--soft" data-action="change-hero">${icon('star')} <span>Сменить героя</span></button>
+          <button class="btn btn--soft" data-action="back-menu">${icon('home')} <span>В меню</span></button>
+        </div>
+        <div class="pause-sounds">
+          <span>Звук</span>
+          <div class="sound-toggles">${soundButtons(p.musicEnabled, p.soundEnabled)}</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Экраны итогов
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface ResultParams {
+  stats: RunStats;
+  newRecord: boolean;
+  best: number;
+  musicEnabled: boolean;
+  soundEnabled: boolean;
+}
+
+function abilityIcons(ids: AbilityId[]): string {
+  if (ids.length === 0) return `<span class="result-no-abilities">Ни одной способности — в следующий раз обязательно!</span>`;
+  return ids
+    .map((id) => {
+      const ability = ABILITIES[id];
+      const attr = ATTR_DEFS[ability.attr];
+      return `<span class="result-ability" style="--attr-color:${attr.color}" title="${ability.name}: ${ability.description}"><i>${ability.icon}</i><span>${ability.short}</span></span>`;
+    })
+    .join('');
+}
+
+function statCards(stats: RunStats, primaryLabel: string): string {
+  const bossCard =
+    stats.mode === 'endless'
+      ? `<div class="res-stat"><span>Боссов повержено</span><strong>${stats.bossKills}</strong></div>`
+      : `<div class="res-stat"><span>Волна</span><strong>${stats.wave} / ${STORY_WAVE_COUNT}</strong></div>`;
+  return `
+    <div class="res-stat res-stat--score"><span>${primaryLabel}</span><strong>${formatScore(stats.score)}</strong></div>
+    <div class="res-stat"><span>Время в ночи</span><strong>${formatTime(stats.time)}</strong></div>
+    <div class="res-stat"><span>Убито врагов</span><strong>${stats.kills}</strong></div>
+    <div class="res-stat"><span>Уровень героя</span><strong>${stats.level}</strong></div>
+    ${bossCard}
+    <div class="res-stat"><span>Нанесено урона</span><strong>${formatScore(stats.damageDealt)}</strong></div>`;
+}
+
+export function resultTemplate(p: ResultParams): string {
+  const { stats, newRecord, best } = p;
+  const hero = HEROES[stats.heroId];
+  const victory = stats.victory;
+  if (victory) {
+    return `
+      <section class="screen screen--result screen--victory" data-screen="result">
+        <div class="victory-rays" aria-hidden="true"></div>
+        <div class="victory-clouds" aria-hidden="true"></div>
+        <div class="result-card result-card--victory">
+          <div class="result-emblem result-emblem--sun">${icon('sun')}</div>
+          <p class="eyebrow">Сюжетный режим пройден</p>
+          <h2 class="result-title">РАССВЕТ!</h2>
+          <p class="result-epilogue">Пожиратель Сумрака рассыпался клочьями тьмы, и первые лучи солнца пробились сквозь вековые кроны. Лес просыпается, а ты встречаешь утро живым.</p>
+          <div class="result-hero-line"><span style="--hc:${hero.colors.ui}">${hero.name}</span> · ${hero.title}</div>
+          ${newRecord ? `<div class="record-badge">${icon('trophy')} Новый рекорд сюжетного режима!</div>` : `<div class="record-plain">Лучший счёт: <strong>${formatScore(best)}</strong></div>`}
+          <div class="result-stats">${statCards(stats, 'Итоговый счёт')}</div>
+          <div class="result-abilities-wrap">
+            <span class="result-sub">Открытые способности</span>
+            <div class="result-abilities">${abilityIcons(stats.abilities)}</div>
+          </div>
+          <div class="result-actions">
+            <button class="btn btn--primary" data-action="play-again">${icon('refresh')} <span>Сыграть ещё раз</span></button>
+            <button class="btn btn--soft" data-action="change-hero">${icon('star')} <span>Сменить героя</span></button>
+            <button class="btn btn--soft" data-action="back-menu">${icon('home')} <span>В меню</span></button>
+          </div>
+          <div class="result-sounds">${soundButtons(p.musicEnabled, p.soundEnabled)}</div>
+        </div>
+      </section>`;
+  }
+  const endless = stats.mode === 'endless';
+  return `
+    <section class="screen screen--result screen--defeat" data-screen="result">
+      <div class="defeat-fog" aria-hidden="true"></div>
+      <div class="result-card result-card--defeat">
+        <div class="result-emblem result-emblem--moon">${icon('moon')}</div>
+        <p class="eyebrow">${endless ? 'Бесконечный режим' : 'Сюжетный режим'}</p>
+        <h2 class="result-title">${endless ? 'Ночь всё не кончается…' : 'Сумрак победил…'}</h2>
+        <p class="result-epilogue">${
+          endless
+            ? `Ты продержался ${formatTime(stats.time)} и пережил ${stats.wave} ${pluralWaves(stats.wave)}. Твари из леса ещё долго будут вспоминать твоё имя.`
+            : `Ты дошёл до ${stats.wave}-й волны из ${STORY_WAVE_COUNT}. Совсем чуть-чуть не хватило до рассвета — попробуй ещё, у тебя получится!`
+        }</p>
+        <div class="result-hero-line"><span style="--hc:${hero.colors.ui}">${hero.name}</span> · ${hero.title}</div>
+        ${newRecord ? `<div class="record-badge record-badge--violet">${icon('trophy')} Новый рекорд ${endless ? 'бесконечного режима' : 'сюжетного режима'}!</div>` : `<div class="record-plain">Лучший счёт: <strong>${formatScore(best)}</strong></div>`}
+        <div class="result-stats">${statCards(stats, 'Итоговый счёт')}</div>
+        <div class="result-abilities-wrap">
+          <span class="result-sub">Открытые способности</span>
+          <div class="result-abilities">${abilityIcons(stats.abilities)}</div>
+        </div>
+        <div class="result-actions">
+          <button class="btn btn--primary" data-action="play-again">${icon('refresh')} <span>Попробовать снова</span></button>
+          <button class="btn btn--soft" data-action="change-hero">${icon('star')} <span>Сменить героя</span></button>
+          <button class="btn btn--soft" data-action="back-menu">${icon('home')} <span>В меню</span></button>
+        </div>
+        <div class="result-sounds">${soundButtons(p.musicEnabled, p.soundEnabled)}</div>
+      </div>
+    </section>`;
+}
+
+function pluralWaves(n: number): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return 'волну';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'волны';
+  return 'волн';
+}
+
+export function touchControlsTemplate(): string {
+  return `
+    <div class="touch-controls" data-touch-controls aria-hidden="true">
+      <div class="touch-stick" data-touch-stick>
+        <span class="touch-stick-ring"></span>
+        <span class="touch-stick-knob" data-touch-knob></span>
+      </div>
+      <button class="touch-dash" data-touch-dash type="button"><span>Рывок</span></button>
+    </div>`;
+}

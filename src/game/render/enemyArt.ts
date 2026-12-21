@@ -1971,10 +1971,10 @@ export function drawEnemyPortrait(
       pending: null,
     };
   }
-  const baseSize = kind === 'boss' ? 240 : 150;
-  const fill = Math.min((w - 16) / baseSize, (h - 16) / (baseSize * 0.92));
+  const baseSize = kind === 'boss' ? 232 : 126;
+  const fill = Math.min((w - 10) / baseSize, (h - 10) / (baseSize * 0.92));
   ctx.save();
-  ctx.translate(w / 2, h / 2 + (kind === 'boss' ? 46 : 24) * fill);
+  ctx.translate(w / 2, h / 2 + (kind === 'boss' ? 6 : 18) * fill);
   ctx.scale(fill, fill);
   // Мягкий подиум-тень
   ctx.save();

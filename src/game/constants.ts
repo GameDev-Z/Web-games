@@ -22,7 +22,7 @@ export const MAX_ATTR_POINTS = 4 * (ATTR_MAX - ATTR_MIN);
 export const WAVE_DURATION = 25;
 export const STORY_WAVE_COUNT = 12;
 export const STORY_BOSS_TIME = WAVE_DURATION * STORY_WAVE_COUNT; // 300 секунд = 5:00
-export const BOSS_BASE_HP = 3400;
+export const BOSS_BASE_HP = 4000;
 export const ENDLESS_BOSS_INTERVAL = 125; // каждые 5 волн
 
 /** Ночная палитра и обводка */
