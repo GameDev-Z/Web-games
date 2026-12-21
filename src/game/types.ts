@@ -107,6 +107,23 @@ export interface HeroDef {
   moveSpeed: number;
   attackInterval: number;
   attackDamage: number;
+  /** Скорость снаряда (болт/осколок), px/с */
+  projectileSpeed?: number;
+  /** Радиус взрыва бомбы Бума (до множителя области) */
+  bombRadius?: number;
+  /** Время полёта бомбы, с */
+  bombFlightTime?: number;
+  /** Дальность серпа Клыка */
+  meleeRange?: number;
+  /** Угол серпа Клыка, рад */
+  meleeArc?: number;
+  /** Параметры цепи Мольфара */
+  chainJumps?: number;
+  chainRange?: number;
+  chainJumpRange?: number;
+  chainFalloff?: number;
+  /** Шанс крита Искры */
+  critChance?: number;
   startAttrs: Record<AttrId, number>;
   colors: {
     primary: string;
