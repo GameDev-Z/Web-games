@@ -1,0 +1,446 @@
+import { expect, test } from '@playwright/test';
+import type { App } from '../../src/app';
+import type { Game } from '../../src/game/Game';
+
+declare global {
+  interface Window {
+    __app: App;
+    __game: Game;
+    __SUMRAK__: App;
+  }
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.screen--menu')).toBeVisible();
+});
+
+test.describe('СУМРАК — ключевые сценарии', () => {
+  test('главное меню, выбор одного из 5 героев и старт забега', async ({ page }) => {
+    await expect(page.locator('.game-logo')).toContainText('СУМРАК');
+    await expect(page.getByRole('button', { name: /Сюжетный режим/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Бесконечный режим/ })).toBeVisible();
+    await expect(page.locator('.showcase-hero')).toHaveCount(5);
+    await expect(page.locator('.record-chip')).toHaveCount(2);
+
+    await page.getByRole('button', { name: /Сюжетный режим/ }).click();
+    await expect(page.locator('.screen--select')).toBeVisible();
+    await expect(page.locator('.hero-card')).toHaveCount(5);
+    const heroIds = await page.locator('.hero-card').evaluateAll((cards) => cards.map((c) => (c as HTMLElement).dataset.hero));
+    expect(heroIds.sort()).toEqual(['bum', 'iskra', 'klyk', 'molfar', 'vyuga']);
+    await expect(page.locator('.screen--select .select-mode-chip')).toContainText('Сюжетный режим');
+
+    // Клик по каждому герою обновляет выбранную карточку и панель деталей
+    for (const id of heroIds) {
+      await page.locator(`.hero-card[data-hero="${id}"]`).click();
+      await expect(page.locator('.hero-card.is-selected')).toHaveCount(1);
+      await expect(page.locator(`.hero-card[data-hero="${id}"]`)).toHaveClass(/is-selected/);
+      expect(await page.evaluate(() => window.__app.selectedHero)).toBe(id);
+    }
+
+    // Стрелки клавиатуры переключают героя
+    const before = await page.evaluate(() => window.__app.selectedHero);
+    await page.keyboard.press('ArrowRight');
+    expect(await page.evaluate(() => window.__app.selectedHero)).not.toBe(before);
+
+    await page.locator('.hero-card[data-hero="vyuga"]').click();
+    await expect(page.locator('[data-hero-detail]')).toContainText('Морозные иглы');
+    await expect(page.locator('[data-hero-detail]')).toContainText('Стынь');
+    await expect(page.locator('[data-hero-detail]')).toContainText('Стартовые атрибуты');
+
+    await page.locator('[data-action="start-run"]').click();
+    await expect(page.locator('.hud')).toBeVisible();
+    await expect(page.locator('.hud-player')).toContainText('Вьюга');
+    await expect(page.locator('[data-hud="wave-name"]')).toContainText('Волна 1/12');
+    await expect(page.locator('.toast').first()).toContainText('Первые тени');
+
+    // Идёт симуляция: появляются враги, таймер тикает
+    await page.waitForTimeout(1800);
+    const s = await page.evaluate(() => {
+      const g = window.__game;
+      return { state: g.state, enemies: g.aliveEnemies.length, time: g.time, hp: g.player.hp };
+    });
+    expect(s.state).toBe('running');
+    expect(s.enemies).toBeGreaterThan(0);
+    expect(s.time).toBeGreaterThan(1);
+    expect(s.hp).toBeGreaterThan(0);
+    await expect(page.locator('[data-hud="timer"]')).toHaveText(/^0[45]:\d\d$/);
+  });
+
+  test('движение, рывок, повышение уровня, пороговая способность, пауза', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('iskra', 'story'));
+    await page.waitForTimeout(300);
+
+    // Движение с клавиатуры
+    const x0 = await page.evaluate(() => window.__game.player.x);
+    await page.keyboard.down('KeyD');
+    await page.waitForTimeout(420);
+    const x1 = await page.evaluate(() => window.__game.player.x);
+    expect(x1).toBeGreaterThan(x0 + 35);
+    // Рывок вправо
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(260);
+    await page.keyboard.up('KeyD');
+    const afterDash = await page.evaluate(() => ({ x: window.__game.player.x, charges: window.__game.player.dashCharges }));
+    expect(afterDash.x).toBeGreaterThan(x1 + 80);
+    expect(afterDash.charges).toBe(0);
+
+    // Повышаем уровень, пока не предложат Силу (старт Искры: Сила 2 → 3 откроет «Тяжёлый залп»)
+    let pickedPower = false;
+    for (let attempt = 0; attempt < 6 && !pickedPower; attempt++) {
+      await page.evaluate(() => {
+        const g = window.__game;
+        g.debugGainXp(g.player.xpToNext + 1);
+      });
+      await expect(page.locator('.modal-backdrop--levelup')).toBeVisible();
+      await expect(page.locator('.levelup-card')).toHaveCount(3);
+      const info = await page.evaluate(() => ({ state: window.__game.state, choices: window.__game.levelUpChoices }));
+      expect(info.state).toBe('levelup');
+      if (info.choices.includes('power')) {
+        await page.locator('.levelup-card[data-attr="power"]').click();
+        pickedPower = true;
+      } else {
+        await page.locator('.levelup-card').first().click();
+        await expect(page.locator('.modal-backdrop--levelup')).toHaveCount(0);
+      }
+    }
+    expect(pickedPower).toBe(true);
+
+    await expect(page.locator('.modal-backdrop--levelup')).toHaveCount(0);
+    const after = await page.evaluate(() => ({
+      state: window.__game.state,
+      power: window.__game.player.attrs.power,
+      abilities: window.__app.debugSnapshot().abilities as string[],
+      modalHtml: document.querySelector('[data-modal-root]')?.innerHTML ?? '',
+    }));
+    expect(after.state).toBe('running');
+    expect(after.power).toBe(3);
+    expect(after.abilities).toContain('heavy_shot');
+    expect(after.modalHtml).toBe('');
+    await expect(page.locator('.toast--ability')).toContainText('Тяжёлый залп');
+    await expect(page.locator('.hud-attr-row').nth(0)).toContainText('3');
+    await expect(page.locator('.hud-abilities')).toContainText('Тяжёлый залп');
+    await expect(page.locator('.toast--ability')).toContainText('Снаряды пробивают');
+
+    // Следующий уровень выбираем клавишей
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.debugGainXp(g.player.xpToNext + 1);
+    });
+    await expect(page.locator('.modal-backdrop--levelup')).toBeVisible();
+    const levelBefore = await page.evaluate(() => window.__game.player.level);
+    await page.keyboard.press('Digit1');
+    await expect(page.locator('.modal-backdrop--levelup')).toHaveCount(0);
+    const levelInfo = await page.evaluate(() => ({ state: window.__game.state, level: window.__game.player.level, pending: window.__game.player.pendingLevelUps }));
+    expect(levelInfo.state).toBe('running');
+    expect(levelInfo.level).toBe(levelBefore);
+    expect(levelInfo.pending).toBe(0);
+
+    // Пауза: Esc, возобновление, P и кнопка
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.pause-modal')).toBeVisible();
+    await expect(page.locator('.pause-modal')).toContainText('Пауза');
+    expect(await page.evaluate(() => window.__game.state)).toBe('paused');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.pause-modal')).toHaveCount(0);
+    expect(await page.evaluate(() => window.__game.state)).toBe('running');
+    await page.keyboard.press('KeyP');
+    await expect(page.locator('.pause-modal')).toBeVisible();
+    await page.locator('[data-action="resume"]').click();
+    await expect(page.locator('.pause-modal')).toHaveCount(0);
+    expect(await page.evaluate(() => window.__game.state)).toBe('running');
+
+    // Пауза → «В меню»
+    await page.locator('.icon-btn--pause').click();
+    await expect(page.locator('.pause-modal')).toBeVisible();
+    await page.locator('.pause-modal [data-action="back-menu"]').click();
+    await expect(page.locator('.screen--menu')).toBeVisible();
+    expect(await page.evaluate(() => window.__game.state)).toBe('idle');
+  });
+
+  test('сюжетный режим: волны, босс, вторая фаза, победа и рекорд', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('bum', 'story'));
+    await page.waitForTimeout(300);
+    await expect(page.locator('[data-hud="wave-name"]')).toContainText('Первые тени');
+
+    // Переход на следующую волну
+    await page.evaluate(() => window.__game.debugSetTime(25.3));
+    await page.waitForTimeout(350);
+    const wave2 = await page.evaluate(() => ({ index: window.__game.waveStatus.index, name: window.__game.waveStatus.name, text: document.querySelector('[data-hud="wave-name"]')?.textContent }));
+    expect(wave2.index).toBe(1);
+    expect(wave2.name).toBe('Шёпот грибницы');
+    expect(wave2.text).toContain('Волна 2/12');
+    await expect(page.locator('.toast-layer')).toContainText('Шёпот грибницы');
+
+    // Полночь: появляется босс
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.debugSetTime(299.7);
+      g.player.invuln = 50;
+    });
+    await page.waitForTimeout(700);
+    const bossInfo = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        boss: g.boss ? { name: g.bossName, hp: g.boss.hp, maxHp: g.boss.maxHp, phase: g.boss.boss?.phase, mode: g.boss.boss?.mode } : null,
+        spawned: g.bossSpawned,
+        hidden: (document.querySelector('[data-hud="boss-wrap"]') as HTMLElement).hidden,
+        barName: document.querySelector('[data-hud="boss-name"]')?.textContent,
+        waveName: document.querySelector('[data-hud="wave-name"]')?.textContent,
+      };
+    });
+    expect(bossInfo.boss).not.toBeNull();
+    expect(bossInfo.spawned).toBe(true);
+    expect(bossInfo.boss!.name).toBe('Пожиратель Сумрака');
+    expect(bossInfo.boss!.maxHp).toBe(4000);
+    expect(bossInfo.hidden).toBe(false);
+    expect(bossInfo.barName).toBe('Пожиратель Сумрака');
+    expect(bossInfo.waveName).toContain('Финал');
+    await expect(page.locator('.toast--boss')).toContainText('ПОЛНОЧЬ');
+
+    // Босс выходит из интро и атакует; переводим во вторую фазу
+    await page.waitForTimeout(2100);
+    await page.evaluate(() => {
+      const g = window.__game;
+      if (g.boss) {
+        g.player.invuln = 50;
+        g.damageEnemy(g.boss, g.boss.maxHp * 0.56, g.player.x, g.player.y, { source: 'ability' });
+      }
+    });
+    await page.waitForTimeout(300);
+    const phaseInfo = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        boss: g.boss ? { hp: g.boss.hp, phase: g.boss.boss?.phase, mode: g.boss.boss?.mode } : null,
+        phaseText: document.querySelector('[data-hud="boss-phase"]')?.textContent,
+      };
+    });
+    expect(phaseInfo.boss).not.toBeNull();
+    expect(phaseInfo.boss!.phase).toBe(2);
+    expect(phaseInfo.phaseText).toContain('Фаза II');
+    await expect(page.locator('.toast-layer')).toContainText('ЯРОСТЬ СУМРАКА');
+
+    // Добиваем босса: непродолжительная пауза на салют, затем экран рассвета
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 50;
+      g.debugKillBoss();
+    });
+    await page.waitForTimeout(450);
+    const during = await page.evaluate(() => ({ state: window.__game.state, boss: window.__game.boss, spawned: window.__game.bossSpawned, kills: window.__game.bossKills }));
+    expect(during.boss).toBeNull();
+    expect(during.spawned).toBe(false);
+    expect(during.kills).toBe(1);
+    expect(during.state).toBe('running');
+
+    await expect(page.locator('.screen--victory')).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('.result-title')).toHaveText('РАССВЕТ!');
+    await expect(page.locator('.result-epilogue')).toContainText('Пожиратель Сумрака рассыпался');
+    await expect(page.locator('.record-badge')).toBeVisible();
+    await expect(page.locator('.result-actions')).toContainText('Сыграть ещё раз');
+    await expect(page.locator('.result-abilities')).toBeVisible();
+    const result = await page.evaluate(() => ({ screen: window.__app.screen, gameState: window.__game.state, v: window.__app.lastResult?.victory, mode: window.__app.lastResult?.mode, bossKills: window.__app.lastResult?.bossKills, score: window.__app.lastResult?.score, record: window.__app.lastNewRecord, best: window.__app.records.storyBest }));
+    expect(result.screen).toBe('result');
+    expect(result.gameState).toBe('victory');
+    expect(result.v).toBe(true);
+    expect(result.mode).toBe('story');
+    expect(result.bossKills).toBe(1);
+    expect(result.record).toBe(true);
+    expect(result.best).toBe(result.score);
+    expect(result.score).toBeGreaterThan(2500);
+
+    // Сыграть ещё раз — новый чистый забег
+    await page.locator('.screen--victory [data-action="play-again"]').click();
+    await expect(page.locator('.hud')).toBeVisible();
+    await page.waitForTimeout(250);
+    const again = await page.evaluate(() => ({ state: window.__game.state, hero: window.__game.hero.id, mode: window.__game.mode, kills: window.__game.kills, time: window.__game.time }));
+    expect(again.state).toBe('running');
+    expect(again.hero).toBe('bum');
+    expect(again.mode).toBe('story');
+    expect(again.kills).toBe(0);
+    expect(again.time).toBeLessThan(2);
+
+    // Рекорд сохраняется и виден в меню
+    await page.keyboard.press('Escape');
+    await page.locator('.pause-modal [data-action="back-menu"]').click();
+    await expect(page.locator('.screen--menu')).toBeVisible();
+    await expect(page.locator('.record-chip').first()).not.toContainText(/\b0$/);
+    const stored = await page.evaluate(() => Number(localStorage.getItem('sumrak.storyBest.v1')));
+    expect(stored).toBe(result.score);
+  });
+
+  test('бесконечный режим: таймер вверх, босс каждые 5 волн, поражение и рекорд', async ({ page }) => {
+    await page.getByRole('button', { name: /Бесконечный режим/ }).click();
+    await expect(page.locator('.select-mode-chip')).toContainText('Бесконечный режим');
+    await page.locator('.hero-card[data-hero="iskra"]').click();
+    await page.locator('[data-action="start-run"]').click();
+    await expect(page.locator('.hud')).toBeVisible();
+
+    // Таймер идёт вверх, счётчик волн без ограничения
+    const timer1 = await page.locator('[data-hud="timer"]').textContent();
+    await page.waitForTimeout(1250);
+    const timer2 = await page.locator('[data-hud="timer"]').textContent();
+    const toSec = (t: string | null): number => {
+      const [m, s] = (t ?? '00:00').split(':').map(Number);
+      return m * 60 + s;
+    };
+    expect(toSec(timer2)).toBeGreaterThan(toSec(timer1));
+    await expect(page.locator('[data-hud="wave-name"]')).toContainText('Волна 1 ·');
+    expect(await page.evaluate(() => (window.__app.debugSnapshot().wave as { totalWaves: number | null }).totalWaves)).toBeNull();
+
+    // Волна 5 → босс
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 50;
+      g.debugSetTime(124.6);
+    });
+    await page.waitForTimeout(900);
+    const bossInfo = await page.evaluate(() => {
+      const g = window.__game;
+      return { boss: !!g.boss, loop: g.boss?.boss?.loop, bossLoop: g.bossLoop, hp: Math.round(g.boss?.hp ?? 0), maxHp: Math.round(g.boss?.maxHp ?? 0), barHidden: (document.querySelector('[data-hud="boss-wrap"]') as HTMLElement).hidden };
+    });
+    expect(bossInfo.boss).toBe(true);
+    expect(bossInfo.loop).toBe(1);
+    expect(bossInfo.barHidden).toBe(false);
+    expect(bossInfo.maxHp).toBeLessThan(4000); // первый босс бесконечного режима слабее сюжетного
+    expect(bossInfo.maxHp).toBeGreaterThan(1500);
+
+    // Убиваем босса — забег продолжается, а не завершается победой
+    await page.waitForTimeout(1300);
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 50;
+      g.debugKillBoss();
+    });
+    await page.waitForTimeout(500);
+    const afterBoss = await page.evaluate(() => {
+      const g = window.__game;
+      return { state: g.state, boss: !!g.boss, bossKills: g.bossKills, spawned: g.bossSpawned, modal: !!document.querySelector('.screen--result'), nextBossIn: g.nextBossIn, kills: g.kills, time: g.time };
+    });
+    expect(afterBoss.state).toBe('running');
+    expect(afterBoss.boss).toBe(false);
+    expect(afterBoss.bossKills).toBe(1);
+    expect(afterBoss.spawned).toBe(false);
+    expect(afterBoss.modal).toBe(false);
+    expect(afterBoss.nextBossIn).toBeGreaterThan(20);
+    await expect(page.locator('[data-hud="boss-wrap"]')).toBeHidden();
+    await page.waitForTimeout(350);
+    await expect(page.locator('[data-hud="wave-count"]')).toContainText('Босс через');
+
+    // Поражение
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.kills = 42;
+      g.time = 173.4;
+      g.player.invuln = 0;
+      g.damagePlayer(999999, 0, 0);
+    });
+    await expect(page.locator('.screen--defeat')).toBeVisible();
+    await expect(page.locator('.screen--defeat .result-title')).toContainText('Ночь всё не кончается');
+    await expect(page.locator('.record-badge')).toContainText('бесконечного режима');
+    const defeat = await page.evaluate(() => ({ screen: window.__app.screen, v: window.__app.lastResult?.victory, mode: window.__app.lastResult?.mode, kills: window.__app.lastResult?.kills, wave: window.__app.lastResult?.wave, record: window.__app.records.endlessBest, snapshot: window.__app.debugSnapshot() }));
+    expect(defeat.screen).toBe('result');
+    expect(defeat.v).toBe(false);
+    expect(defeat.mode).toBe('endless');
+    expect(defeat.kills).toBe(42);
+    expect(defeat.record).toBeGreaterThan(0);
+
+    // Смена героя возвращает в бесконечный выбор героя
+    await page.locator('.screen--defeat [data-action="change-hero"]').click();
+    await expect(page.locator('.screen--select')).toBeVisible();
+    await expect(page.locator('.select-mode-chip')).toContainText('Бесконечный режим');
+    await expect(page.locator('.hero-card')).toHaveCount(5);
+
+    // Рекорд переживает перезагрузку страницы
+    await page.reload();
+    await expect(page.locator('.screen--menu')).toBeVisible();
+    const labels = await page.locator('.record-chip').allTextContents();
+    expect(labels[1]).not.toMatch(/\b0$/);
+  });
+
+  test('бестиарий: 15 мобов и босс; правила; настройки звука сохраняются', async ({ page }) => {
+    await page.locator('[data-action="open-bestiary"]').click();
+    await expect(page.locator('.screen--bestiary')).toBeVisible();
+    await expect(page.locator('.enemy-card')).toHaveCount(16);
+    await expect(page.locator('.enemy-card:not(.enemy-card--boss)')).toHaveCount(15);
+    await expect(page.locator('.enemy-card--boss')).toHaveCount(1);
+    await expect(page.locator('.enemy-card--boss')).toContainText('Пожиратель Сумрака');
+    await expect(page.locator('.enemy-card--boss')).toContainText('Три атаки');
+    await expect(page.locator('.bestiary-grid canvas[data-enemy-portrait]')).toHaveCount(15);
+    const features = await page.locator('.bestiary-grid .enemy-feature p').allTextContents();
+    expect(new Set(features).size).toBe(15);
+    for (const text of features) expect(text.length).toBeGreaterThan(15);
+    const threatRows = await page.locator('.bestiary-grid .enemy-threat').count();
+    expect(threatRows).toBe(15);
+    await expect(page.locator('.bestiary-boss-wrap canvas[data-enemy-portrait="boss"]')).toBeVisible();
+
+    await page.locator('.screen--bestiary [data-action="back"]').click();
+    await expect(page.locator('.screen--menu')).toBeVisible();
+
+    await page.locator('[data-action="open-howto"]').click();
+    await expect(page.locator('.screen--howto')).toBeVisible();
+    await expect(page.locator('.howto-card')).toHaveCount(3);
+    await expect(page.locator('.howto-attr')).toHaveCount(4);
+    await expect(page.locator('.howto-ability')).toHaveCount(12);
+    await expect(page.locator('.screen--howto')).toContainText('Пробел');
+    await expect(page.locator('.screen--howto')).toContainText('Бесконечный режим');
+    await page.locator('.screen--howto .page-topbar [data-action="back"]').click();
+    await expect(page.locator('.screen--menu')).toBeVisible();
+
+    // Переключатели музыки и звука
+    const music = page.locator('.menu-footer [data-action="toggle-music"]');
+    const sound = page.locator('.menu-footer [data-action="toggle-sound"]');
+    await expect(music).toHaveAttribute('aria-pressed', 'true');
+    await expect(sound).toHaveAttribute('aria-pressed', 'true');
+    await music.click();
+    await sound.click();
+    await expect(music).toHaveAttribute('aria-pressed', 'false');
+    await expect(sound).toHaveAttribute('aria-pressed', 'false');
+    expect(await page.evaluate(() => ({ sound: window.__app.soundEnabled, music: window.__app.musicEnabled, lsSound: localStorage.getItem('sumrak.sound.v1'), lsMusic: localStorage.getItem('sumrak.music.v1') }))).toEqual({ sound: false, music: false, lsSound: '0', lsMusic: '0' });
+
+    // Настройки переживают перезагрузку
+    await page.reload();
+    await expect(page.locator('.screen--menu')).toBeVisible();
+    await expect(page.locator('.menu-footer [data-action="toggle-music"]')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.menu-footer [data-action="toggle-sound"]')).toHaveAttribute('aria-pressed', 'false');
+    await page.locator('.menu-footer [data-action="toggle-sound"]').click();
+    await page.locator('[data-action="select-mode"][data-mode="story"]').click();
+    await expect(page.locator('.screen--select [data-action="toggle-sound"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.screen--select [data-action="toggle-music"]')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('все 5 героев стартуют, атакуют цель и имеют разные характеристики', async ({ page }) => {
+    const heroes = ['iskra', 'bum', 'vyuga', 'klyk', 'molfar'] as const;
+    const results: Array<{ hero: string; attackType: string; damage: number; passive: string; weapon: string }> = [];
+    for (const hero of heroes) {
+      await page.evaluate((h) => {
+        window.__app.startRun(h, 'story');
+        const g = window.__game;
+        g.enemies.length = 0;
+        g.player.invuln = 50;
+        g.debugSpawnTarget(52, 0, 400, 'slime');
+      }, hero);
+      await page.waitForTimeout(1050);
+      const r = await page.evaluate(() => {
+        const g = window.__game;
+        return {
+          state: g.state,
+          attackType: g.hero.attackType,
+          weapon: g.hero.weaponName,
+          passive: g.hero.passiveName,
+          hp: g.enemies[0]?.hp ?? 0,
+          damage: 400 - (g.enemies[0]?.hp ?? 0),
+          attrSum: Object.values(g.player.attrs).reduce((a, b) => a + b, 0),
+        };
+      });
+      expect(r.state).toBe('running');
+      expect(r.damage).toBeGreaterThan(0);
+      results.push({ hero, attackType: r.attackType, damage: r.damage, passive: r.passive, weapon: r.weapon });
+    }
+    expect(new Set(results.map((r) => r.attackType)).size).toBe(5);
+    expect(new Set(results.map((r) => r.passive)).size).toBe(5);
+    expect(new Set(results.map((r) => r.weapon)).size).toBe(5);
+    // Все герои нанесли урон, при этом атаки разные по типу
+    expect(results.map((r) => r.attackType).sort()).toEqual(['bolt', 'bomb', 'chain', 'shard', 'slash']);
+  });
+});

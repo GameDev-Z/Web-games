@@ -8,17 +8,24 @@ import '@fontsource/nunito/latin-700.css';
 import '@fontsource/nunito/latin-800.css';
 import '@fontsource/nunito/latin-900.css';
 import './style.css';
-import { Game } from './game/Game';
+import { App } from './app';
+import type { Game } from './game/Game';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game-canvas');
-if (!canvas) throw new Error('Canvas not found');
+const uiRoot = document.querySelector<HTMLElement>('#ui-root');
+if (!canvas || !uiRoot) throw new Error('Не найдены canvas или контейнер интерфейса');
 
-const game = new Game(canvas);
-game.start();
+const app = new App(canvas, uiRoot);
 
 declare global {
   interface Window {
-    __game?: Game;
+    __SUMRAK__: App;
+    __app: App;
+    __game: Game;
   }
 }
-window.__game = game;
+
+// Отладочные хуки для e2e-тестов и проверки баланса
+window.__SUMRAK__ = app;
+window.__app = app;
+window.__game = app.game;

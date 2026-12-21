@@ -1,5 +1,5 @@
-import { BOSS_BASE_HP, COLORS, ENEMY_KINDS } from './constants';
-import type { AnyEnemyKind, Enemy, EnemyDef, EnemyKind, Vec } from './types';
+import { BOSS_BASE_HP, ENEMY_KINDS } from './constants';
+import type { AnyEnemyKind, Enemy, EnemyDef, EnemyKind } from './types';
 import type { Game } from './Game';
 import { updateBossAI } from './bossAI';
 
@@ -1025,34 +1025,3 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
 
   clampEnemyToArena(game, enemy);
 }
-
-/**
- * Запасное поведение босса до подключения полноценного ИИ (ветка game-modes).
- * Босс проигрывает интро, затем идёт к герою.
- */
-function updateBossIntroFallback(game: Game, enemy: Enemy, dt: number, ang: number, d: number): void {
-  enemy.facing = ang;
-  const boss = enemy.boss;
-  if (!boss) return;
-  if (boss.mode === 'intro') {
-    boss.modeTimer -= dt;
-    enemy.timer = boss.modeTimer;
-    if (boss.modeTimer <= 0) {
-      boss.mode = 'idle';
-      boss.modeTimer = 0;
-    }
-    return;
-  }
-  if (d > 90) {
-    approach(game, enemy, dt, enemy.speed * (boss.phase === 2 ? 1.25 : 1) * (game.time < enemy.slowUntil ? enemy.slowFactor : 1));
-  }
-  clampEnemyToArena(game, enemy);
-}
-
-/** Публичный список координат для отладки. */
-export function enemyCenter(enemy: Enemy): Vec {
-  return { x: enemy.x, y: enemy.y };
-}
-
-// Цвет обводки для UI
-export const ENEMY_INK = COLORS.ink;
