@@ -1,0 +1,76 @@
+export const ARENA_W = 3200;
+export const ARENA_H = 2400;
+/** Ширина декоративной лесной каймы по краям арены */
+export const ARENA_MARGIN = 150;
+export const PLAY_MIN_X = ARENA_MARGIN + 40;
+export const PLAY_MAX_X = ARENA_W - ARENA_MARGIN - 40;
+export const PLAY_MIN_Y = ARENA_MARGIN + 40;
+export const PLAY_MAX_Y = ARENA_H - ARENA_MARGIN - 40;
+export const ARENA_CX = ARENA_W / 2;
+export const ARENA_CY = ARENA_H / 2;
+
+/** Фиксированный шаг симуляции */
+export const FIXED_DT = 1 / 60;
+export const MAX_FRAME_DT = 0.1;
+
+export const ATTR_MIN = 1;
+export const ATTR_MAX = 10;
+export const LEVEL_CAP = 40;
+/** Суммарное число очков атрибутов, доступных за забег */
+export const MAX_ATTR_POINTS = 4 * (ATTR_MAX - ATTR_MIN);
+
+export const WAVE_DURATION = 25;
+export const STORY_WAVE_COUNT = 12;
+export const STORY_BOSS_TIME = WAVE_DURATION * STORY_WAVE_COUNT; // 300 секунд = 5:00
+export const BOSS_BASE_HP = 3400;
+export const ENDLESS_BOSS_INTERVAL = 125; // каждые 5 волн
+
+/** Ночная палитра и обводка */
+export const COLORS = {
+  ink: '#17152f',
+  inkSoft: '#28254d',
+  night: '#101128',
+  cream: '#fff4d6',
+  gold: '#ffd15c',
+  goldDeep: '#f59e3b',
+  coral: '#ff6b6b',
+  red: '#e84a5f',
+  mint: '#5fe3c0',
+  sky: '#69c8ff',
+  violet: '#b18cff',
+  pink: '#ff8fc7',
+  lime: '#b9ef5a',
+  white: '#ffffff',
+  xp: '#7ef0ff',
+  hp: '#ff5d73',
+  shadow: 'rgba(10, 9, 30, 0.28)',
+} as const;
+
+export const HERO_IDS = ['iskra', 'bum', 'vyuga', 'klyk', 'molfar'] as const;
+export const ATTR_IDS = ['power', 'agility', 'vitality', 'arcana'] as const;
+export const ENEMY_KINDS = [
+  'slime',
+  'bat',
+  'mushroom',
+  'skeleton',
+  'ghost',
+  'spider',
+  'bomber',
+  'hound',
+  'golem',
+  'imp',
+  'pumpkin',
+  'crow',
+  'frost',
+  'leech',
+  'wisp',
+] as const;
+
+export const STORAGE_KEYS = {
+  endlessBest: 'sumrak.endlessBest.v1',
+  storyBest: 'sumrak.storyBest.v1',
+  sound: 'sumrak.sound.v1',
+  music: 'sumrak.music.v1',
+  lastHero: 'sumrak.lastHero.v1',
+  seenHowTo: 'sumrak.seenHowTo.v1',
+} as const;
