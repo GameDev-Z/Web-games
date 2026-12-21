@@ -274,6 +274,8 @@ export interface Enemy {
   isBoss: boolean;
   boss?: BossState;
   hpScale: number;
+  /** Зафиксированное направление рывка (пёс, босс) */
+  lockedAngle?: number;
 }
 
 export interface LobData {

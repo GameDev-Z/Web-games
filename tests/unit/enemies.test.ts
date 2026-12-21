@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ALL_ENEMY_DEFS,
+  BOSS_DEF,
+  ENEMY_DEFS,
+  ENEMY_DEF_LIST,
+  getEnemyDef,
+} from '../../src/game/enemies';
+import { ENEMY_KINDS, STORY_WAVE_COUNT } from '../../src/game/constants';
+import type { EnemyKind } from '../../src/game/types';
+
+describe('hostile bestiary', () => {
+  it('contains exactly 15 regular mobs and a boss', () => {
+    expect(ENEMY_DEF_LIST).toHaveLength(15);
+    expect(ALL_ENEMY_DEFS).toHaveLength(16);
+    expect(new Set(ENEMY_DEF_LIST.map((e) => e.kind)).size).toBe(15);
+    expect(ENEMY_DEF_LIST.map((e) => e.kind).sort()).toEqual([...ENEMY_KINDS].sort());
+    expect(BOSS_DEF.isBoss).toBe(true);
+    expect(BOSS_DEF.kind).toBe('boss');
+    for (const kind of ENEMY_KINDS) {
+      expect(getEnemyDef(kind)).toBe(ENEMY_DEFS[kind as EnemyKind]);
+      expect(getEnemyDef(kind).isBoss).toBeFalsy();
+    }
+    expect(getEnemyDef('boss')).toBe(BOSS_DEF);
+  });
+
+  it('every mob has distinct name, behavior feature, description and stats', () => {
+    const names = new Set(ALL_ENEMY_DEFS.map((e) => e.name));
+    const features = new Set(ALL_ENEMY_DEFS.map((e) => e.feature));
+    const descriptions = new Set(ALL_ENEMY_DEFS.map((e) => e.description));
+    expect(names.size).toBe(16);
+    expect(features.size).toBe(16);
+    expect(descriptions.size).toBe(16);
+    for (const def of ALL_ENEMY_DEFS) {
+      expect(def.name.length).toBeGreaterThan(3);
+      expect(def.feature.length).toBeGreaterThan(15);
+      expect(def.description.length).toBeGreaterThan(30);
+      expect(def.title.length).toBeGreaterThan(2);
+      expect(def.threat).toBeGreaterThanOrEqual(1);
+      expect(def.threat).toBeLessThanOrEqual(5);
+      expect(def.unlockWave).toBeGreaterThanOrEqual(1);
+      expect(def.unlockWave).toBeLessThanOrEqual(STORY_WAVE_COUNT);
+      expect(def.hp).toBeGreaterThan(0);
+      expect(def.speed).toBeGreaterThan(0);
+      expect(def.damage).toBeGreaterThan(0);
+      expect(def.xp).toBeGreaterThan(0);
+      expect(def.color).toMatch(/^#[0-9a-f]{6}$/i);
+    }
+    const hpValues = new Set(ENEMY_DEF_LIST.map((e) => e.hp));
+    expect(hpValues.size).toBeGreaterThanOrEqual(10);
+  });
+
+  it('covers all unlock waves from 1 to 8', () => {
+    const waves = new Set(ENEMY_DEF_LIST.map((e) => e.unlockWave));
+    for (let wave = 1; wave <= 8; wave++) {
+      expect(waves.has(wave)).toBe(true);
+    }
+  });
+
+  it('boss is significantly stronger than regular mobs', () => {
+    const maxRegularHp = Math.max(...ENEMY_DEF_LIST.map((e) => e.hp));
+    expect(BOSS_DEF.hp).toBeGreaterThan(maxRegularHp * 10);
+    expect(BOSS_DEF.radius).toBeGreaterThan(50);
+    expect(BOSS_DEF.threat).toBe(5);
+  });
+});
