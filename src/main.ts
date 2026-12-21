@@ -8,8 +8,17 @@ import '@fontsource/nunito/latin-700.css';
 import '@fontsource/nunito/latin-800.css';
 import '@fontsource/nunito/latin-900.css';
 import './style.css';
+import { Game } from './game/Game';
 
-const root = document.querySelector<HTMLDivElement>('#ui-root');
-if (root) {
-  root.innerHTML = '<div style="padding:24px;font-family:Nunito,sans-serif">СУМРАК: каркас готов</div>';
+const canvas = document.querySelector<HTMLCanvasElement>('#game-canvas');
+if (!canvas) throw new Error('Canvas not found');
+
+const game = new Game(canvas);
+game.start();
+
+declare global {
+  interface Window {
+    __game?: Game;
+  }
 }
+window.__game = game;
