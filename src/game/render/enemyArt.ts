@@ -1966,8 +1966,9 @@ export function drawEnemyPortrait(
       spiralLeft: 0,
       spiralAngle: 0,
       summonCooldown: 0,
-      loop: 0,
+      loop: 1,
       enragedShown: false,
+      pending: null,
     };
   }
   const baseSize = kind === 'boss' ? 240 : 150;

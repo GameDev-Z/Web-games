@@ -60,7 +60,16 @@ import type {
   RunStats,
   Vec,
 } from './types';
-import { getEnemyDef, createEnemy, updateEnemyAI, handleEnemyDeath } from './enemies';
+import { getEnemyDef, createEnemy, updateEnemyAI, handleEnemyDeath, BOSS_DEF, ENEMY_DEFS } from './enemies';
+import { bossChargeTarget } from './bossAI';
+import {
+  STORY_WAVES,
+  enemyScaling,
+  endlessBossScaling,
+  getWaveDef,
+  newKindsOnWave,
+  storyTimeLeft,
+} from './modes';
 
 interface Firefly {
   x: number;
@@ -151,6 +160,7 @@ export class Game {
   protected bossAddsTimer = 0;
   protected endlessBossTimer = ENDLESS_BOSS_INTERVAL;
   protected waveAnnouncementIndex = -1;
+  protected victoryCountdown = -1;
   protected eventLog: string[] = [];
   protected debugMode = false;
 
@@ -300,6 +310,7 @@ export class Game {
     this.bossAddsTimer = 0;
     this.endlessBossTimer = ENDLESS_BOSS_INTERVAL;
     this.waveAnnouncementIndex = -1;
+    this.victoryCountdown = -1;
     this.eventLog = [];
     this.debugMode = false;
     this.dustTimer = 0;
@@ -1412,15 +1423,187 @@ export class Game {
 
   // ── Волны, босс и режимы (директор) ────────────────────────────────────────
 
-  /** Переход к волне и анонс. Реализация волн — в WaveDirector (см. modes.ts). */
+  /** Переход к волне и анонс новых врагов. */
   protected enterWave(index: number): void {
     this.waveIndex = index;
-    this.emit('banner', { title: `Волна ${index + 1}`, subtitle: '', tone: 'info' });
+    this.waveAnnouncementIndex = index;
+    const wave = getWaveDef(this.mode, index);
+    const fresh = newKindsOnWave(this.mode, index);
+    const freshText = fresh.map((k) => ENEMY_DEFS[k].name).join(', ');
+    if (this.mode === 'story') {
+      this.waveStatus = { index, name: wave.name, subtitle: wave.subtitle, totalWaves: STORY_WAVE_COUNT };
+      this.emit('banner', {
+        title: `Волна ${index + 1}/${STORY_WAVE_COUNT} · ${wave.name}`,
+        subtitle: fresh.length > 0 ? `Новые враги: ${freshText}` : wave.subtitle,
+        tone: fresh.length > 0 ? 'warn' : 'info',
+        duration: fresh.length > 0 ? 3200 : 2500,
+      });
+    } else {
+      this.waveStatus = { index, name: wave.name, subtitle: wave.subtitle, totalWaves: null };
+      this.emit('banner', {
+        title: `Волна ${index + 1} · ${wave.name}`,
+        subtitle: fresh.length > 0 ? `Новые враги: ${freshText}` : wave.subtitle,
+        tone: fresh.length > 0 ? 'warn' : 'info',
+        duration: fresh.length > 0 ? 3000 : 2300,
+      });
+    }
   }
 
   protected updateDirector(dt: number): void {
-    // Реализуется в WaveDirector
-    void dt;
+    // Небольшая пауза после победы над боссом, чтобы отыграли взрывы и салют
+    if (this.victoryCountdown >= 0) {
+      this.victoryCountdown -= dt;
+      if (this.victoryCountdown <= 0) {
+        this.victoryCountdown = -1;
+        this.victory();
+      }
+      return;
+    }
+
+    if (this.mode === 'story') {
+      if (this.time >= STORY_BOSS_TIME) {
+        if (!this.bossSpawned && !this.boss && this.bossKills === 0) {
+          this.spawnStoryBoss();
+        }
+        return;
+      }
+      const idx = Math.min(STORY_WAVE_COUNT - 1, Math.floor(this.time / WAVE_DURATION));
+      if (idx !== this.waveIndex || this.waveStatus.name === '') {
+        this.enterWave(idx);
+      }
+      if (this.bossSpawned || this.boss) return;
+      this.spawnFromWave(getWaveDef('story', idx), dt, 1, idx);
+      return;
+    }
+
+    // Бесконечный режим
+    const idx = Math.floor(this.time / WAVE_DURATION);
+    if (idx !== this.waveIndex || this.waveStatus.name === '') {
+      this.enterWave(idx);
+    }
+    if (this.time >= this.endlessBossTimer && !this.boss && !this.bossSpawned) {
+      this.spawnEndlessBoss();
+    }
+    this.spawnFromWave(getWaveDef('endless', idx), dt, this.boss ? 0.35 : 1, idx);
+  }
+
+  /** Тратит накопленную «энергию волны» на спавн врагов из пула. */
+  protected spawnFromWave(wave: ReturnType<typeof getWaveDef>, dt: number, rateMult: number, waveIdx: number): void {
+    if (this.enemies.length >= wave.maxAlive) {
+      this.spawnEnergy = Math.min(this.spawnEnergy, 4);
+      return;
+    }
+    this.spawnEnergy = Math.min(30, this.spawnEnergy + wave.spawnRate * rateMult * dt);
+    let guard = 0;
+    while (guard++ < 12) {
+      if (this.enemies.length >= wave.maxAlive) break;
+      const affordable = wave.pool.filter((entry) => ENEMY_DEFS[entry.kind].cost <= this.spawnEnergy + 1e-6);
+      if (affordable.length === 0) break;
+      let total = 0;
+      for (const entry of affordable) total += entry.weight;
+      let roll = this.rng.next() * total;
+      let chosen = affordable[0];
+      for (const entry of affordable) {
+        roll -= entry.weight;
+        if (roll <= 0) {
+          chosen = entry;
+          break;
+        }
+      }
+      const def = ENEMY_DEFS[chosen.kind];
+      this.spawnEnergy -= def.cost;
+      const scaling = enemyScaling(this.mode, waveIdx);
+      const enemy = this.spawnEnemy(chosen.kind, { hpMult: scaling.hpMult, damageMult: scaling.damageMult });
+      enemy.speed *= scaling.speedMult;
+    }
+  }
+
+  private bossSpawnPoint(): Vec {
+    const bx = clamp(this.player.x, PLAY_MIN_X + 130, PLAY_MAX_X - 130);
+    let by = this.player.y - 330;
+    if (by < PLAY_MIN_Y + 140) by = this.player.y + 330;
+    by = clamp(by, PLAY_MIN_Y + 140, PLAY_MAX_Y - 140);
+    return { x: bx, y: by };
+  }
+
+  protected spawnStoryBoss(): void {
+    this.bossSpawned = true;
+    this.bossLoop = 1;
+    this.bossName = BOSS_DEF.name;
+    const pos = this.bossSpawnPoint();
+    const boss = this.spawnEnemy('boss', { x: pos.x, y: pos.y, hpMult: 1, damageMult: 1 });
+    if (boss.boss) {
+      boss.boss.loop = 1;
+      boss.boss.mode = 'intro';
+      boss.boss.modeTimer = 1.7;
+    }
+    boss.state = 'intro';
+    boss.timer = 1.7;
+    boss.attackCd = 2.4;
+    this.waveIndex = STORY_WAVE_COUNT;
+    this.waveStatus = { index: STORY_WAVE_COUNT, name: BOSS_DEF.name, subtitle: 'Финальная битва', totalWaves: STORY_WAVE_COUNT };
+    this.fx.ring(pos.x, pos.y, 280, 0.9, '#b18cff', 14, false, 30);
+    this.fx.ring(pos.x, pos.y, 180, 0.6, '#ff8fc7', 7, false, 20);
+    this.addShake(11, 0.6);
+    this.screenFlash('#b18cff', 0.36);
+    this.pushLog('Полночь. Пожиратель Сумрака пробудился!');
+    this.emit('banner', { title: 'ПОЛНОЧЬ', subtitle: 'Пожиратель Сумрака пробуждается!', tone: 'boss', duration: 3400 });
+    this.emit('bossSpawn', { name: BOSS_DEF.name, subtitle: BOSS_DEF.title, isLoop: false, loop: 1 });
+  }
+
+  protected spawnEndlessBoss(): void {
+    this.bossLoop++;
+    const bossNumber = this.bossLoop;
+    const scaling = endlessBossScaling(bossNumber, this.waveIndex);
+    this.bossSpawned = true;
+    this.bossName = BOSS_DEF.name;
+    const pos = this.bossSpawnPoint();
+    const boss = this.spawnEnemy('boss', { x: pos.x, y: pos.y, hpMult: scaling.hpMult, damageMult: scaling.damageMult });
+    if (boss.boss) {
+      boss.boss.loop = bossNumber;
+      boss.boss.mode = 'intro';
+      boss.boss.modeTimer = 1.5;
+    }
+    boss.state = 'intro';
+    boss.timer = 1.5;
+    boss.attackCd = 2.2;
+    this.endlessBossTimer += ENDLESS_BOSS_INTERVAL;
+    this.fx.ring(pos.x, pos.y, 250, 0.8, bossNumber > 1 ? '#ff8fc7' : '#b18cff', 12, false, 30);
+    this.addShake(10, 0.55);
+    this.screenFlash('#b18cff', 0.32);
+    this.pushLog(`Босс №${bossNumber} вышел на охоту!`);
+    this.emit('banner', {
+      title: bossNumber === 1 ? 'ПОЛНОЧНЫЙ ГОСТЬ' : `КРУГ ${bossNumber}: ТЕНЬ ВЕРНУЛАСЬ`,
+      subtitle: bossNumber === 1 ? 'Пожиратель Сумрака вышел на охоту!' : 'Пожиратель Сумрака стал ещё сильнее!',
+      tone: 'boss',
+      duration: 2900,
+    });
+    this.emit('bossSpawn', {
+      name: BOSS_DEF.name,
+      subtitle: bossNumber === 1 ? BOSS_DEF.title : `Круг ${bossNumber} · ${BOSS_DEF.title}`,
+      isLoop: true,
+      loop: bossNumber,
+    });
+  }
+
+  /** Вызывается ИИ босса при переходе во вторую фазу. */
+  triggerBossEnrage(boss: Enemy): void {
+    this.screenFlash('#ff5d73', 0.48);
+    this.addShake(10, 0.5);
+    this.fx.ring(boss.x, boss.y, 280, 0.75, '#ff5d73', 16, false, 40);
+    this.fx.ring(boss.x, boss.y, 190, 0.55, '#ffe27a', 7, false, 24);
+    this.fx.burst(boss.x, boss.y, 30, {
+      colors: ['#ff5d73', '#b18cff', '#ffe27a', '#ffffff'],
+      speedMin: 100,
+      speedMax: 380,
+      sizeMin: 4,
+      sizeMax: 9,
+      lifeMin: 0.4,
+      lifeMax: 0.8,
+      shape: 'star',
+    });
+    this.pushLog('Босс впал в ярость!');
+    this.emit('banner', { title: 'ЯРОСТЬ СУМРАКА', subtitle: 'Пожиратель Сумрака впадает в бешенство!', tone: 'boss', duration: 2300 });
   }
 
   /** Спавн врага заданного вида рядом с игроком (или в указанной точке). */
@@ -1460,11 +1643,86 @@ export class Game {
   }
 
   protected onBossDefeated(enemy: Enemy): void {
+    const loop = enemy.boss?.loop ?? 1;
     this.bossKills++;
     this.boss = null;
     this.bossSpawned = false;
-    this.pushLog('Босс повержен!');
-    this.emit('bossDefeated', { loop: enemy.boss?.loop ?? 0 });
+    this.pushLog(`Босс повержен (круг ${loop})!`);
+
+    // Салют в честь победы
+    this.screenFlash('#ffe27a', 0.55);
+    this.addShake(14, 0.65);
+    this.fx.ring(enemy.x, enemy.y, 340, 0.95, '#ffe27a', 18, false, 40);
+    this.fx.ring(enemy.x, enemy.y, 240, 0.7, '#ff8fc7', 10, false, 26);
+    this.fx.burst(enemy.x, enemy.y, 44, {
+      colors: ['#ffe27a', '#ff8fc7', '#8fe9ff', '#fff4d6', '#b9ef5a'],
+      speedMin: 120,
+      speedMax: 480,
+      sizeMin: 5,
+      sizeMax: 11,
+      lifeMin: 0.5,
+      lifeMax: 1.1,
+      shape: 'star',
+    });
+    this.fx.burst(enemy.x, enemy.y, 28, {
+      colors: ['#b18cff', '#3a2470', '#ffd15c'],
+      speedMin: 70,
+      speedMax: 320,
+      sizeMin: 5,
+      sizeMax: 11,
+      lifeMin: 0.4,
+      lifeMax: 0.85,
+      shape: 'dot',
+    });
+
+    // Целебные искры
+    this.spawnPickup(enemy.x + 34, enemy.y + 24, 0, 20);
+    this.spawnPickup(enemy.x - 34, enemy.y + 16, 0, 20);
+
+    this.emit('bossDefeated', { loop });
+
+    if (this.mode === 'story') {
+      // Победа: короткая пауза на салют, затем экран рассвета
+      this.victoryCountdown = 1.6;
+      this.player.invuln = 99;
+      this.player.hp = Math.max(this.player.hp, Math.min(this.stats.maxHp, this.player.hp));
+      for (const e of this.enemies) {
+        if (e !== enemy) e.hp = 0;
+      }
+      this.enemies = [];
+      this.projectiles = [];
+      this.blasts = [];
+      this.hazards = [];
+      this.emit('banner', { title: 'СУМРАК ПАЛ!', subtitle: 'Рассвет возвращается на поляну...', tone: 'good', duration: 1800 });
+    } else {
+      // В бесконечном режиме следующий босс придёт не раньше чем через 35 секунд
+      this.endlessBossTimer = Math.max(this.endlessBossTimer, this.time + 35);
+      this.player.hp = Math.min(this.stats.maxHp, this.player.hp + 15);
+      // Расчищаем часть поля, чтобы дать передышку
+      for (const e of [...this.enemies]) {
+        if (!e.isBoss && e.hp > 0) {
+          e.hp = 0;
+          this.fx.burst(e.x, e.y, 8, {
+            colors: [getEnemyDef(e.kind).color, '#ffe27a', '#ffffff'],
+            speedMin: 50,
+            speedMax: 200,
+            sizeMin: 3,
+            sizeMax: 6,
+            lifeMin: 0.25,
+            lifeMax: 0.5,
+            shape: 'dot',
+          });
+        }
+      }
+      this.projectiles = this.projectiles.filter((pr) => pr.team === 'player');
+      this.blasts = [];
+      this.hazards = [];
+    }
+  }
+
+  /** Оставшееся время до финального босса в сюжетном режиме. */
+  get storyTimeLeft(): number {
+    return storyTimeLeft(this.time);
   }
 
   // ── Обновление врагов, снарядов, взрывов, подборов ─────────────────────────
@@ -2215,6 +2473,89 @@ export class Game {
         ctx.arc(e.x, e.y, 72 + Math.sin(t * 8) * 5, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
+      }
+
+      // Телеграфы босса
+      if (e.isBoss && e.boss) {
+        const b = e.boss;
+        const phaseColor = b.phase === 2 ? '#ff5d73' : '#b18cff';
+        if (b.mode === 'windup' && b.pending === 'charge') {
+          const a = Math.atan2(b.chargeY, b.chargeX);
+          const target = bossChargeTarget(this, e, 560);
+          ctx.save();
+          ctx.globalAlpha = 0.3 + 0.35 * (1 - clamp(b.modeTimer / 0.82, 0, 1));
+          ctx.strokeStyle = '#ff5d73';
+          ctx.lineWidth = 26;
+          ctx.lineCap = 'round';
+          ctx.globalAlpha *= 0.45;
+          ctx.beginPath();
+          ctx.moveTo(e.x + Math.cos(a) * 30, e.y + Math.sin(a) * 30);
+          ctx.lineTo(target.x, target.y);
+          ctx.stroke();
+          ctx.globalAlpha = 0.9;
+          ctx.lineWidth = 5;
+          ctx.setLineDash([20, 14]);
+          ctx.lineDashOffset = -t * 80;
+          ctx.beginPath();
+          ctx.moveTo(e.x + Math.cos(a) * 30, e.y + Math.sin(a) * 30);
+          ctx.lineTo(target.x, target.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          // Круг в точке удара
+          ctx.fillStyle = '#ff5d73';
+          ctx.globalAlpha = 0.22;
+          ctx.beginPath();
+          ctx.arc(target.x, target.y, 150, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 0.8;
+          ctx.strokeStyle = '#ff5d73';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(target.x, target.y, 150, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        } else if (b.mode === 'windup' && (b.pending === 'burst' || b.pending === 'spiral')) {
+          const progress = 1 - clamp(b.modeTimer / (b.pending === 'burst' ? 0.62 : 0.55), 0, 1);
+          ctx.save();
+          ctx.globalAlpha = 0.25 + progress * 0.3 + Math.sin(t * 26) * 0.06;
+          fillCircle(ctx, e.x, e.y, 118, phaseColor);
+          ctx.globalAlpha = 0.85;
+          ctx.strokeStyle = phaseColor;
+          ctx.lineWidth = 5;
+          ctx.setLineDash([14, 10]);
+          ctx.lineDashOffset = -t * 50;
+          ctx.beginPath();
+          ctx.arc(e.x, e.y, 118, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 0.65;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(e.x, e.y, Math.max(6, 118 * (1 - progress)), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        } else if (b.mode === 'spiral') {
+          ctx.save();
+          ctx.globalAlpha = 0.35 + Math.sin(t * 20) * 0.12;
+          ctx.strokeStyle = phaseColor;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(e.x, e.y, 86, t * 3, t * 3 + Math.PI * 1.3);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(e.x, e.y, 86, t * 3 + Math.PI, t * 3 + Math.PI * 2.3);
+          ctx.stroke();
+          ctx.restore();
+        } else if (b.mode === 'charge') {
+          ctx.save();
+          ctx.globalAlpha = 0.35;
+          ctx.fillStyle = phaseColor;
+          ctx.beginPath();
+          ctx.ellipse(e.x, e.y + 40, 70, 22, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
       }
     }
 
