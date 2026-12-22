@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>СУМРАК — Pitch Deck</title>
+<style>
+  :root {
+    --ink: #17152f;
+    --night: #0a0b20;
+    --panel: #1b1a42;
+    --panel2: #221f52;
+    --cream: #fff4d6;
+    --gold: #ffd15c;
+    --coral: #ff6b6b;
+    --mint: #5fe3c0;
+    --sky: #69c8ff;
+    --violet: #b18cff;
+    --pink: #ff8fc7;
+    --lime: #b9ef5a;
+    --muted: rgba(255, 244, 214, 0.64);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #05061a; color: var(--cream); font-family: "Segoe UI", "Nunito", Arial, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; }
+  .deck { position: relative; width: 100vw; height: 100vh; overflow: hidden; background: radial-gradient(circle at 50% 40%, #181845, #05061a 75%); }
+  .stage { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; transform: translate(-50%, -50%) scale(var(--scale, 1)); transform-origin: center center; }
+  .slide { position: absolute; inset: 0; width: 1280px; height: 720px; padding: 48px 62px 54px; display: none; flex-direction: column; overflow: hidden; border-radius: 22px; background: linear-gradient(145deg, #1c1b46 0%, #111130 58%, #191535 100%); box-shadow: 0 0 0 2px rgba(255,209,92,.2), inset 0 0 90px rgba(0,0,0,.35); }
+  .slide.active { display: flex; }
+  .slide::before { content: ""; position: absolute; inset: 14px; border-radius: 16px; border: 1px solid rgba(255,244,214,.1); pointer-events: none; }
+  .slide::after { content: ""; position: absolute; right: -170px; top: -180px; width: 520px; height: 520px; border-radius: 50%; background: radial-gradient(circle, rgba(177,140,255,.25), transparent 68%); pointer-events: none; }
+  .eyebrow { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; padding: 6px 13px; border-radius: 999px; border: 1.5px solid rgba(255,209,92,.45); background: rgba(255,209,92,.1); color: var(--gold); font-size: 11px; font-weight: 900; letter-spacing: .12em; text-transform: uppercase; }
+  h1, h2, h3 { margin: 0; font-family: "Arial Black", "Segoe UI Black", Impact, sans-serif; font-weight: 900; letter-spacing: .01em; }
+  h2 { position: relative; z-index: 2; margin-top: 10px; font-size: 42px; line-height: 1.02; color: var(--cream); text-shadow: 0 4px 0 rgba(0,0,0,.35); }
+  h2 em { font-style: normal; color: var(--gold); }
+  .lead { position: relative; z-index: 2; margin: 10px 0 0; max-width: 900px; font-size: 16px; line-height: 1.45; font-weight: 600; color: var(--muted); }
+  .content { position: relative; z-index: 2; flex: 1; min-height: 0; margin-top: 20px; }
+  .row { display: flex; gap: 18px; }
+  .col { flex: 1; min-width: 0; }
+  .card { padding: 16px 18px; border-radius: 16px; border: 1.5px solid rgba(255,244,214,.12); background: rgba(11,11,34,.62); box-shadow: 0 5px 0 rgba(5,6,22,.45); }
+  .card h3 { font-size: 18px; margin-bottom: 6px; color: var(--gold); }
+  .card p { margin: 0; font-size: 14px; line-height: 1.42; font-weight: 600; color: var(--muted); }
+  .card.accent-mint { border-color: rgba(95,227,192,.45); } .card.accent-mint h3 { color: var(--mint); }
+  .card.accent-coral { border-color: rgba(255,107,107,.45); } .card.accent-coral h3 { color: var(--coral); }
+  .card.accent-violet { border-color: rgba(177,140,255,.45); } .card.accent-violet h3 { color: var(--violet); }
+  .card.accent-sky { border-color: rgba(105,200,255,.45); } .card.accent-sky h3 { color: var(--sky); }
+  .card.accent-gold { border-color: rgba(255,209,92,.45); }
+  .num { display: inline-grid; place-items: center; width: 27px; height: 27px; margin-right: 6px; border-radius: 8px; background: var(--gold); color: var(--ink); font-family: "Arial Black", sans-serif; font-size: 13px; vertical-align: 2px; }
+  .bullets { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 9px; }
+  .bullets li { position: relative; padding-left: 20px; font-size: 14.5px; line-height: 1.4; font-weight: 600; color: rgba(255,244,214,.85); }
+  .bullets li::before { content: "✦"; position: absolute; left: 0; top: 0; color: var(--gold); font-size: 12px; }
+  .bullets strong { color: #fff; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+  .chip { padding: 5px 10px; border-radius: 999px; border: 1.5px solid rgba(255,244,214,.18); background: rgba(255,255,255,.05); font-size: 11px; font-weight: 900; color: rgba(255,244,214,.82); }
+  .chip.gold { border-color: rgba(255,209,92,.55); color: var(--gold); } .chip.mint { border-color: rgba(95,227,192,.55); color: var(--mint); } .chip.violet { border-color: rgba(177,140,255,.55); color: var(--violet); } .chip.coral { border-color: rgba(255,107,107,.55); color: var(--coral); }
+  .shot { border-radius: 14px; border: 2px solid rgba(255,209,92,.35); box-shadow: 0 8px 0 rgba(5,6,22,.55), 0 0 34px rgba(0,0,0,.35); width: 100%; height: 100%; object-fit: cover; display: block; }
+  .shot-frame { height: 100%; min-height: 0; border-radius: 16px; overflow: hidden; background: #0a0b20; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; padding: 7px 9px; color: var(--gold); font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em; border-bottom: 1.5px solid rgba(255,209,92,.35); }
+  td { padding: 7px 9px; border-bottom: 1px solid rgba(255,244,214,.09); font-weight: 600; color: rgba(255,244,214,.84); line-height: 1.3; vertical-align: top; }
+  td strong { color: #fff; }
+  tr:last-child td { border-bottom: none; }
+  .big-stat { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 13px 10px; border-radius: 15px; border: 1.5px solid rgba(255,209,92,.28); background: rgba(9,9,30,.58); text-align: center; flex: 1; }
+  .big-stat b { font-family: "Arial Black", sans-serif; font-size: 30px; line-height: 1; color: var(--gold); }
+  .big-stat span { margin-top: 5px; font-size: 10.5px; font-weight: 900; text-transform: uppercase; letter-spacing: .07em; color: rgba(255,244,214,.58); }
+  .cover { padding: 0; display: none; }
+  .cover.active { display: flex; }
+  .cover-bg { position: absolute; inset: 0; background: url("screenshots/menu.png") center center / cover no-repeat; }
+  .cover-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(7,8,26,.96) 0%, rgba(7,8,26,.86) 43%, rgba(7,8,26,.35) 100%); }
+  .cover-inner { position: relative; z-index: 2; margin: auto 0; padding: 56px 64px; max-width: 760px; }
+  .cover-kicker { color: var(--gold); font-size: 13px; font-weight: 900; letter-spacing: .2em; text-transform: uppercase; }
+  .cover h1 { margin-top: 12px; font-size: 108px; line-height: .88; color: var(--cream); text-shadow: 0 8px 0 var(--ink), 0 0 70px rgba(255,209,92,.22); }
+  .cover-tag { margin-top: 16px; font-family: "Arial Black", sans-serif; font-size: 27px; color: var(--gold); }
+  .cover-sub { margin-top: 18px; max-width: 590px; font-size: 17px; line-height: 1.45; font-weight: 600; color: rgba(255,244,214,.82); }
+  .cover-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+  .cover-stats span { padding: 7px 13px; border-radius: 999px; background: rgba(9,9,30,.68); border: 1.5px solid rgba(255,244,214,.18); font-size: 12px; font-weight: 900; color: var(--cream); }
+  .cover-note { position: absolute; right: 38px; bottom: 30px; z-index: 2; padding: 7px 13px; border-radius: 999px; background: rgba(7,8,26,.75); border: 1.5px solid rgba(255,209,92,.42); color: var(--gold); font-size: 11px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
+  .hero-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 22px; height: 100%; }
+  .art-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; height: 100%; }
+  .kpi-row { display: flex; gap: 10px; margin-top: 16px; }
+  .footer-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.08); z-index: 5; }
+  .footer-fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--gold), var(--coral), var(--violet)); transition: width .2s ease; }
+  .nav { position: fixed; right: 18px; bottom: 16px; z-index: 30; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 999px; background: rgba(8,9,28,.82); border: 1.5px solid rgba(255,209,92,.35); backdrop-filter: blur(8px); }
+  .nav button { width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid rgba(255,244,214,.28); background: rgba(255,255,255,.06); color: var(--cream); font-size: 17px; cursor: pointer; }
+  .nav button:hover { background: var(--gold); color: var(--ink); border-color: var(--gold); }
+  .nav span { min-width: 54px; text-align: center; font-size: 12px; font-weight: 900; color: var(--muted); }
+  .hint { position: fixed; left: 18px; bottom: 20px; z-index: 30; font-size: 11px; font-weight: 700; color: rgba(255,244,214,.42); }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .mini { font-size: 11px; line-height: 1.35; color: var(--muted); }
+  .timeline { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-top: 8px; }
+  .step { padding: 13px 12px; border-radius: 14px; border: 1.5px solid rgba(255,244,214,.12); background: rgba(9,9,30,.55); }
+  .step b { display: block; font-family: "Arial Black", sans-serif; font-size: 12px; color: var(--gold); margin-bottom: 5px; }
+  .step span { display: block; font-size: 11.5px; line-height: 1.35; font-weight: 600; color: var(--muted); }
+  .quote { margin-top: 14px; padding: 12px 15px; border-left: 4px solid var(--mint); background: rgba(95,227,192,.08); border-radius: 0 12px 12px 0; font-size: 13.5px; line-height: 1.45; font-weight: 700; color: rgba(255,244,214,.88); }
+  @media print {
+    @page { size: 1280px 720px; margin: 0; }
+    html, body { width: 1280px; height: auto; overflow: visible; background: #0a0b20; }
+    .deck { width: 1280px; height: auto; overflow: visible; background: #0a0b20; }
+    .stage { position: static; width: 1280px; height: auto; transform: none; }
+    .slide { position: relative; display: flex !important; page-break-after: always; break-after: page; border-radius: 0; box-shadow: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .nav, .hint, .footer-bar { display: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="deck" id="deck">
+  <div class="stage" id="stage">
+
+    <!-- 1 -->
+    <section class="slide cover active">
+      <div class="cover-bg"></div>
+      <div class="cover-shade"></div>
+      <div class="cover-inner">
+        <div class="cover-kicker">Pitch deck · вертикальный срез · декабрь 2026</div>
+        <h1>СУМРАК</h1>
+        <div class="cover-tag">Рассвет не наступит сам</div>
+        <p class="cover-sub">Мультяшный roguelike-выживание для браузера: 5 минут до полуночи, 5 героев, 105 способностей, 20 артефактов и один очень голодный Пожиратель Сумрака.</p>
+        <div class="cover-stats">
+          <span>5 героев</span><span>15 мобов + 3 минибосса + босс</span><span>105 способностей</span><span>20 артефактов</span><span>0 внешних ассетов</span>
+        </div>
+      </div>
+      <div class="cover-note">github.com/GameDev-Z/Web-games</div>
+    </section>
+
+    <!-- 2 -->
+    <section class="slide">
+      <span class="eyebrow">Проблема и возможность</span>
+      <h2>Короткие сессии — <em>новый вечерний ритуал</em></h2>
+      <p class="lead">Игроку нужен вход за 3 секунды и понятная цель на 5–10 минут. Survivor-like доказали спрос на «ещё один забег», но многие клоны выглядят вторично и не дают осмысленного выбора между забегами.</p>
+      <div class="content">
+        <div class="row" style="height:100%; align-items:stretch;">
+          <div class="col" style="display:flex; flex-direction:column; gap:12px;">
+            <div class="card accent-coral"><h3>Без установки и обучения</h3><p>Браузер, мгновенный старт, управление в две кнопки, автоатака. Идеально для стрима, перерыва и «одного забега перед сном».</p></div>
+            <div class="card accent-mint"><h3>Знакомый, но свежий жанр</h3><p>Ориентиры: 20 Minutes Till Dawn, Vampire Survivors, Brotato, Halls of Torment. Аудитория уже понимает язык жанра.</p></div>
+            <div class="card accent-violet"><h3>Чего не хватает клонам</h3><p>Узнаваемый мультяшный стиль, короткая сюжетная арка с финалом и глубокая система сборок, в которую хочется возвращаться.</p></div>
+          </div>
+          <div class="col" style="flex:0 0 430px;">
+            <div class="shot-frame"><img class="shot" src="screenshots/status-effects.png" alt="Стихийные эффекты" /></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3 -->
+    <section class="slide">
+      <span class="eyebrow">Решение</span>
+      <h2>СУМРАК — <em>5 минут, целая история</em></h2>
+      <div class="content">
+        <div class="row" style="align-items:stretch; height:100%;">
+          <div class="col">
+            <ul class="bullets" style="font-size:15px;">
+              <li><strong>Сюжет:</strong> 12 волн × 25 секунд, затем босс «Пожиратель Сумрака» (2300 HP, две фазы). Победа = рассвет.</li>
+              <li><strong>Бесконечная ночь:</strong> волны без конца, босс каждые 5 волн, минибоссы каждые 4 минуты, рекорды в localStorage.</li>
+              <li><strong>5 героев</strong> с разными типами атак и пассивками.</li>
+              <li><strong>7 атрибутов</strong>, пороги 3/6/10 и <strong>105 уникальных способностей</strong> (по 21 на героя).</li>
+              <li><strong>20 артефактов</strong> редкости rare/epic/legendary: выбор из трёх величественных карточек, рероллы, особые эффекты.</li>
+              <li><strong>19 противников:</strong> 15 мобов, 3 минибосса и финальный босс.</li>
+              <li><strong>Ноль внешних ассетов:</strong> спрайты, анимации, эффекты, музыка и SFX — код.</li>
+            </ul>
+            <div class="kpi-row">
+              <div class="big-stat"><b>5:00</b><span>сюжетный забег</span></div>
+              <div class="big-stat"><b>105</b><span>способностей</span></div>
+              <div class="big-stat"><b>20</b><span>артефактов</span></div>
+            </div>
+          </div>
+          <div class="col" style="flex:0 0 500px;">
+            <div class="shot-frame"><img class="shot" src="screenshots/gameplay.png" alt="Геймплей" /></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4 -->
+    <section class="slide">
+      <span class="eyebrow">Кор-геймплей</span>
+      <h2>30 секунд, чтобы <em>влюбиться</em></h2>
+      <div class="content">
+        <div class="timeline">
+          <div class="step"><b>1 · Движение</b><span>WASD/стрелки, рывок с фреймами неуязвимости, автоатака по ближайшему врагу.</span></div>
+          <div class="step"><b>2 · Уровень</b><span>Три карточки из семи атрибутов. Каждый порог 3/6/10 открывает способность героя.</span></div>
+          <div class="step"><b>3 · Стихии</b><span>Огонь поджигает, лёд замедляет, гроза шокирует, яд отравляет. У врагов есть слабости.</span></div>
+          <div class="step"><b>4 · Минибосс</b><span>На 4:00 приходит один из трёх минибоссов и роняет реликвию-артефакт.</span></div>
+          <div class="step"><b>5 · Босс</b><span>На 5:00 — Пожиратель Сумрака. Победа завершает сюжетный забег рассветом.</span></div>
+        </div>
+        <div class="row" style="height:315px; margin-top:18px;">
+          <div class="col"><div class="shot-frame"><img class="shot" src="screenshots/levelup.png" alt="Повышение уровня" /></div></div>
+          <div class="col"><div class="shot-frame"><img class="shot" src="screenshots/miniboss.png" alt="Минибосс" /></div></div>
+        </div>
+        <div class="quote">Крючок: «Ещё один забег» работает и на короткой сессии, и на бесконечном режиме.</div>
+      </div>
+    </section>
+
+    <!-- 5 -->
+    <section class="slide">
+      <span class="eyebrow">Герои</span>
+      <h2>Пять героев — <em>пять разных игры</em></h2>
+      <div class="content">
+        <div class="hero-grid">
+          <div>
+            <table>
+              <tr><th>Герой</th><th>Стихия</th><th>Стиль</th></tr>
+              <tr><td><strong>Искра</strong></td><td>физ. → стихии</td><td>Быстрые болты, 18% крит ×2</td></tr>
+              <tr><td><strong>Бум</strong></td><td>физ. → стихии</td><td>Бомбы по области, −18% урона, +15% радиус</td></tr>
+              <tr><td><strong>Вьюга</strong></td><td>лёд</td><td>Веер осколков, замедление, +18% по замедленным</td></tr>
+              <tr><td><strong>Клык</strong></td><td>физ. → стихии</td><td>Серп по конусу, вампиризм 10%, ярость при низком HP</td></tr>
+              <tr><td><strong>Мольфар</strong></td><td>гроза</td><td>Цепная молния, эхо бури по основной цели</td></tr>
+            </table>
+            <div class="chips">
+              <span class="chip gold">Стихии подключаются через «Стихию»</span>
+              <span class="chip mint">У каждого героя 21 своя способность</span>
+              <span class="chip violet">У мага — врождённая стихия и контроль</span>
+            </div>
+          </div>
+          <div class="shot-frame" style="height: 100%;"><img class="shot" src="screenshots/hero-select.png" alt="Выбор героя" /></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6 -->
+    <section class="slide">
+      <span class="eyebrow">Прогрессия</span>
+      <h2>Прогрессия, которую <em>не сломать</em></h2>
+      <div class="content">
+        <div class="row" style="height:100%;">
+          <div class="col" style="flex:0 0 550px;">
+            <ul class="bullets">
+              <li><strong>7 атрибутов:</strong> Сила, Ловкость, Живучесть, Магия, Стихия, Стойкость, Удача. У каждого пороги 3/6/10.</li>
+              <li><strong>105 способностей</strong> = 5 героев × 7 атрибутов × 3 порога. У Клыка — «Лунный вой», у Мольфара — «Метеор».</li>
+              <li><strong>Стихии как конструктор:</strong> немаги начинают с физическим оружием, «Стихия» подключает огонь/яд/лёд/грозу. Бомбы Бума с ядом оставляют облака.</li>
+              <li><strong>Поддержка без прямого урона:</strong> щиты, сброс контроля, замедление/оглушение, подарки, ускорение, джекпоты.</li>
+              <li><strong>Нельзя прокачать всё:</strong> за сюжет 21–24 очка из 63 (22–25-й уровень).</li>
+              <li><strong>Опыт скелетов</strong> — только за растаптывание костей.</li>
+            </ul>
+          </div>
+          <div class="col">
+            <div class="shot-frame" style="height:100%;"><img class="shot" src="screenshots/howto-artifacts.png" alt="Правила и артефакты" /></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7 -->
+    <section class="slide">
+      <span class="eyebrow">Артефакты</span>
+      <h2>«Вау»-момент <em>каждого забега</em></h2>
+      <div class="content">
+        <div class="row" style="height:100%;">
+          <div class="col" style="flex:0 0 620px;">
+            <ul class="bullets">
+              <li><strong>20 артефактов:</strong> 8 редких, 7 эпических, 5 легендарных.</li>
+              <li><strong>Награда:</strong> 10/20/30/40-й уровень и реликвия минибосса.</li>
+              <li><strong>Выбор из трёх величественных карточек:</strong> редкость, категория, медальон, эффект, флавор, лучи, искры, взрыв частиц, торжественные звуки.</li>
+              <li><strong>Рероллы:</strong> 3 в сюжете; в бесконечном 3 + 1 за каждые 2 минуты. Кнопка или <strong>R</strong>.</li>
+              <li>Все 20 собраны → +25 HP и +250 очков. Сила артефактов растёт от Удачи; «Счастливая монетка» усиливает остальные на 20%.</li>
+            </ul>
+            <div class="chips">
+              <span class="chip gold">Кровавый кубок</span><span class="chip mint">Ледяные чётки</span><span class="chip violet">Громовая подкова</span><span class="chip coral">Второе сердце</span>
+            </div>
+          </div>
+          <div class="col"><div class="shot-frame" style="height:100%;"><img class="shot" src="screenshots/artifact-choice.png" alt="Выбор артефакта" /></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8 -->
+    <section class="slide">
+      <span class="eyebrow">Мир и враги</span>
+      <h2>15 мобов, 3 минибосса <em>и один Пожиратель</em></h2>
+      <div class="content">
+        <div class="row" style="height:100%;">
+          <div class="col">
+            <ul class="bullets">
+              <li><strong>Постепенное открытие:</strong> 4 базовых вида на 1-й волне и по одному новому на каждой следующей.</li>
+              <li><strong>Уникальные механики:</strong> пауки оцепеняют, скелеты рассыпаются в кости (растопчи за 6 с!), призраки уходят в туман, псы замирают после рывка и получают +25% урона.</li>
+              <li><strong>Минибоссы каждые 4 минуты:</strong> Король слизней, Костяной барон, Ледяная королева. В сюжете первый — по сиду, в бесконечном — по кругу.</li>
+              <li><strong>Босс:</strong> 2300 HP, залпы, таран, свита, вторая фаза «Ярость» на 50% HP.</li>
+            </ul>
+            <div class="cheat" style="margin-top:10px;">
+              <div class="card accent-gold" style="padding:11px 14px;"><p style="font-size:12.5px;"><strong style="color:#fff;">Стихии:</strong> у каждого врага есть стихия атак и сопротивления (−45%…+90%), они видны в бестиарии.</p></div>
+            </div>
+          </div>
+          <div class="col" style="flex:0 0 520px;"><div class="shot-frame" style="height:100%;"><img class="shot" src="screenshots/bestiary-bottom.png" alt="Бестиарий" /></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 9 -->
+    <section class="slide">
+      <span class="eyebrow">Стихии и читаемость боя</span>
+      <h2>Стихии, которые <em>видно</em></h2>
+      <div class="content">
+        <div class="art-grid">
+          <div class="shot-frame"><img class="shot" src="screenshots/status-effects.png" alt="Стихийные эффекты" /></div>
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <div class="card accent-coral"><h3>Огонь · поджог</h3><p>Языки пламени, тлеющая земля и искры. 3 секунды периодического урона.</p></div>
+            <div class="card accent-sky"><h3>Лёд · замедление</h3><p>Морозные искры и холодное кольцо. Замедленные враги получают +18% урона от Вьюги.</p></div>
+            <div class="card accent-gold"><h3>Гроза · шок</h3><p>Электрические дуги. Цель под шоком получает +12% урона.</p></div>
+            <div class="card accent-mint"><h3>Яд · отравление</h3><p>Пузыри, токсичные струйки и лужа. 4 секунды периодического урона; облака бомб Бума.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 10 -->
+    <section class="slide">
+      <span class="eyebrow">Честная опасность</span>
+      <h2>Новая политика <em>фреймов неуязвимости</em></h2>
+      <div class="content">
+        <div class="row" style="gap:12px;">
+          <div class="card accent-coral" style="flex:1;"><h3>Рывок</h3><p>0.3 с глобальной неуязвимости; «фантомный» рывок — до 0.95 с. Старт — 1.6 с, возрождение — 2.2 с.</p></div>
+          <div class="card accent-mint" style="flex:1;"><h3>Урон не даёт глобальных фреймов</h3><p>Герой запоминает уникальные источники урона за 0.5 с: враг, снаряд, взрыв, облако. Один и тот же источник не бьёт повторно в этом окне.</p></div>
+          <div class="card accent-violet" style="flex:1;"><h3>Толпа снова опасна</h3><p>Разные враги и снаряды могут ранить одновременно. Позиционирование, рывок, щиты и контроль — снова ключ к выживанию.</p></div>
+        </div>
+        <div class="row" style="margin-top:14px; align-items:stretch;">
+          <div class="col card accent-gold" style="padding:12px 16px;"><h3 style="font-size:16px;">Старые значения урона возвращены</h3><p>По итогам плейтеста убраны временные послабления (базовая броня 15%, множители 0.65/0.5), введённые после отмены фреймов. Урон врагов снова исходный; у Бума остаётся его пассивка −18%.</p></div>
+          <div class="col" style="flex:0 0 330px;"><div class="card accent-sky" style="padding:12px 16px;"><h3 style="font-size:16px;">Что это значит</h3><p>Сложность требует живых плейтестов: автоигрок-«идеальный стрелок» без послаблений стал чаще погибать за Вьюгу и Клыка.</p></div></div>
+        </div>
+        <div class="chips" style="margin-top:14px;">
+          <span class="chip gold">Щиты Стойкости</span><span class="chip mint">Сброс контроля</span><span class="chip violet">Замедление и оглушение</span><span class="chip coral">Рывок сквозь залпы</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 11 -->
+    <section class="slide">
+      <span class="eyebrow">Арт, звук, технология</span>
+      <h2>Мультяшный стиль <em>без единого ассета</em></h2>
+      <div class="content">
+        <div class="row" style="height:100%;">
+          <div class="col">
+            <div class="card accent-violet" style="margin-bottom:10px;"><h3>Процедурная графика</h3><p>Canvas 2D: 5 героев, 19 врагов, портреты, фоны, частицы, молнии, свечения, анимации статусов. Ноль внешних изображений.</p></div>
+            <div class="card accent-mint" style="margin-bottom:10px;"><h3>Процедурный звук</h3><p>Web Audio API: синтезированные удары, взрывы, подбор, уровень, артефакты, реролл; музыка для меню, боя и босса.</p></div>
+            <div class="card accent-sky" style="margin-bottom:10px;"><h3>Технологии</h3><p>TypeScript 5.9 · Vite 8 · Canvas 2D · CSS · Web Audio API. Статический билд ~330 КБ JS (~95 КБ gzip) + ~90 КБ CSS (~19 КБ gzip), без бэкенда.</p></div>
+            <div class="card accent-gold"><h3>Качество</h3><p>65 unit-тестов (Vitest) и 12 e2e-сценариев (Playwright + Edge): сюжет, бесконечный режим, артефакты, рероллы, фреймы, кости скелетов.</p></div>
+          </div>
+          <div class="col" style="flex:0 0 450px; display:flex; flex-direction:column; gap:12px;">
+            <div class="shot-frame" style="flex:1;"><img class="shot" src="screenshots/boss.png" alt="Бой с боссом" /></div>
+            <div class="shot-frame" style="flex:1;"><img class="shot" src="screenshots/victory.png" alt="Победа" /></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 12 -->
+    <section class="slide">
+      <span class="eyebrow">Что уже готово</span>
+      <h2>Играбельный <em>вертикальный срез</em></h2>
+      <div class="content">
+        <div class="row" style="height:100%;">
+          <div class="col" style="flex:0 0 570px;">
+            <div class="row" style="flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+              <div class="big-stat"><b>5</b><span>героев</span></div>
+              <div class="big-stat"><b>7</b><span>атрибутов</span></div>
+              <div class="big-stat"><b>105</b><span>способностей</span></div>
+              <div class="big-stat"><b>20</b><span>артефактов</span></div>
+            </div>
+            <div class="row" style="flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+              <div class="big-stat"><b>15</b><span>мобов</span></div>
+              <div class="big-stat"><b>3</b><span>минибосса</span></div>
+              <div class="big-stat"><b>1</b><span>босс</span></div>
+              <div class="big-stat"><b>2</b><span>режима</span></div>
+            </div>
+            <ul class="bullets">
+              <li>Полный интерфейс: меню, выбор героя, HUD, карточки, бестиарий, правила, пауза, итоги, настройки звука, touch-управление.</li>
+              <li>Сохранение рекордов и настроек в localStorage.</li>
+              <li>Документация: README, GDD, AI_REPORT, 14 скриншотов, автотесты.</li>
+              <li>Репозиторий: <strong>github.com/GameDev-Z/Web-games</strong>.</li>
+            </ul>
+          </div>
+          <div class="col"><div class="shot-frame" style="height:100%;"><img class="shot" src="screenshots/hero-select.png" alt="Выбор героя" /></div></div>
+        </div>
+        <div class="quote">Честно: метрик удержания и монетизации пока нет — следующий шаг именно плейтесты и публичный веб-билд.</div>
+      </div>
+    </section>
+
+    <!-- 13 -->
+    <section class="slide">
+      <span class="eyebrow">Аудитория · распространение · дорожная карта</span>
+      <h2>Куда двигаемся <em>дальше</em></h2>
+      <div class="content">
+        <div class="row" style="gap:12px;">
+          <div class="card accent-mint" style="flex:1;"><h3>Аудитория</h3><p>Любители survivor-like и roguelite (20 Minutes Till Dawn, Vampire Survivors, Brotato, Halls of Torment), коротких браузерных сессий и стримов.</p></div>
+          <div class="card accent-gold" style="flex:1;"><h3>Каналы</h3><p>itch.io и веб-порталы — запуск без установки. Steam — после наполнения контентом. Стримеры — 5 минут = готовый ролик.</p></div>
+          <div class="card accent-violet" style="flex:1;"><h3>Модели (гипотезы)</h3><p>Free-to-play веб + косметика; премиум-версия для Steam; издатель/портал для портирования и маркетинга.</p></div>
+        </div>
+        <div class="timeline" style="margin-top:16px; grid-template-columns: repeat(5, 1fr);">
+          <div class="step"><b>Сейчас</b><span>Вертикальный срез: 5 героев, 105 способностей, 20 артефактов, 19 врагов, 2 режима, тесты, документация.</span></div>
+          <div class="step"><b>2–4 недели</b><span>10–15 плейтестов, замеры сложности без фреймов, правки баланса и читаемости.</span></div>
+          <div class="step"><b>1–2 месяца</b><span>Публичный веб-билд на itch.io/портале, лидерборды, EN-локализация, полировка UI и звука.</span></div>
+          <div class="step"><b>3–5 месяцев</b><span>Новые биомы, герои, артефакты, ежедневные испытания, контроллер, достижения.</span></div>
+          <div class="step"><b>6+ месяцев</b><span>Steam/издательский релиз, маркетинг, сообщество.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 14 -->
+    <section class="slide">
+      <span class="eyebrow">Финал</span>
+      <h2>Что нужно <em>проекту</em></h2>
+      <div class="content">
+        <div class="row" style="height:100%; align-items:stretch;">
+          <div class="col">
+            <p class="lead" style="margin-top:0; max-width:none;">«СУМРАК» уже играбелен — теперь нужны люди и площадка, чтобы превратить вертикальный срез в полноценный публичный релиз.</p>
+            <ul class="bullets" style="margin-top:18px; font-size:15px;">
+              <li><strong>Плейтестеры:</strong> 10–15 человек, чтобы проверить сложность без глобальных фреймов неуязвимости и собрать фидбек по билдам.</li>
+              <li><strong>Партнёры:</strong> веб-порталы, издатели, стримеры, которые ищут короткий яркий roguelike для survivor-like аудитории.</li>
+              <li><strong>Цель:</strong> публичный релиз с сообществом и устойчивой моделью распространения.</li>
+            </ul>
+            <div class="chips">
+              <span class="chip gold">github.com/GameDev-Z/Web-games</span>
+              <span class="chip mint">README · GDD · AI_REPORT</span>
+            </div>
+          </div>
+          <div class="col" style="flex:0 0 500px;"><div class="shot-frame" style="height:100%;"><img class="shot" src="screenshots/menu.png" alt="Главное меню" /></div></div>
+        </div>
+        <div class="quote" style="border-left-color: var(--gold); background: rgba(255,209,92,.08); font-size: 16px;">Рассвет не наступит сам — но вместе мы можем его встретить.</div>
+      </div>
+    </section>
+
+  </div>
+  <div class="footer-bar"><div class="footer-fill" id="progress"></div></div>
+</div>
+<div class="hint">← → / Space / клик — листать · P — печать в PDF</div>
+<div class="nav">
+  <button id="prev" aria-label="Назад">‹</button>
+  <span id="counter">1 / 14</span>
+  <button id="next" aria-label="Вперёд">›</button>
+</div>
+<script>
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  let index = 0;
+  const counter = document.getElementById('counter');
+  const progress = document.getElementById('progress');
+  function fit() {
+    const scale = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+    document.documentElement.style.setProperty('--scale', String(scale));
+  }
+  function show(i) {
+    index = Math.max(0, Math.min(slides.length - 1, i));
+    slides.forEach((slide, n) => slide.classList.toggle('active', n === index));
+    counter.textContent = `${index + 1} / ${slides.length}`;
+    progress.style.width = `${((index + 1) / slides.length) * 100}%`;
+  }
+  document.getElementById('prev').addEventListener('click', () => show(index - 1));
+  document.getElementById('next').addEventListener('click', () => show(index + 1));
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowRight' || event.key === ' ' || event.key === 'PageDown') { event.preventDefault(); show(index + 1); }
+    else if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); show(index - 1); }
+    else if (event.key === 'Home') { event.preventDefault(); show(0); }
+    else if (event.key === 'End') { event.preventDefault(); show(slides.length - 1); }
+    else if (event.key === 'p' || event.key === 'P') { window.print(); }
+  });
+  window.addEventListener('resize', fit);
+  fit();
+  show(0);
+</script>
+</body>
+</html>
