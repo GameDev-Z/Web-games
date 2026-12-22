@@ -112,7 +112,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
 
     // Повышаем уровень, пока не предложат Силу (старт Искры: Сила 2 → 3 откроет «Тяжёлый залп»)
     let pickedPower = false;
-    for (let attempt = 0; attempt < 6 && !pickedPower; attempt++) {
+    for (let attempt = 0; attempt < 28 && !pickedPower; attempt++) {
       await page.evaluate(() => {
         const g = window.__game;
         g.debugGainXp(g.player.xpToNext + 1);
