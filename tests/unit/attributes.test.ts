@@ -268,8 +268,8 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     expect(s.elementMult.fire).toBeCloseTo(1.28);
     // Стойкость 5: 2,2%·4 сопротивление стихиям и 1%·4 броня
     expect(s.elementResist).toBeCloseTo(0.088);
-    // Базовая броня 15% × снижение от Стойкости 5 на 4%
-    expect(s.damageTakenMult).toBeCloseTo(0.85 * 0.96);
+    // Старые значения урона: базовая броня только у Бума, Стойкость 5 снижает входящий урон на 4%
+    expect(s.damageTakenMult).toBeCloseTo(0.96);
     // Удача 5: +2.5% крита за очко сверх 1
     expect(s.critChance).toBeCloseTo(0.18 + 0.1);
     expect(s.maxHp).toBe(hero.baseHp + 30);
@@ -287,7 +287,7 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
       const v6 = deriveStats(hero, attrs(1, 1, 6, 1));
       expect(v6.aura).not.toBeNull();
       expect(v6.aura!.dps).toBeGreaterThan(10);
-      expect(v6.damageTakenMult).toBeCloseTo((hero.id === 'bum' ? 0.82 : 0.85) * 0.85);
+      expect(v6.damageTakenMult).toBeCloseTo((hero.id === 'bum' ? 0.82 : 1) * 0.85);
       const v10 = deriveStats(hero, attrs(1, 1, 10, 1));
       expect(v10.phoenix).toBe(true);
       expect(v10.maxHp).toBe(Math.round((hero.baseHp + 90) * 1.25));
