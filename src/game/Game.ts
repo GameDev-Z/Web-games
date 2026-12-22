@@ -34,11 +34,12 @@ import {
   groundShadow,
   highlight,
   inkLine,
+  outlinedText,
 } from './render/primitives';
 import { angleDiff, clamp, lerp, RNG } from './rng';
 import { drawEnemyArt } from './render/enemyArt';
 import { deriveStats, getNewlyUnlockedAbilities, getUnlockedAbilityIds, rollLevelUpChoices, xpRequired, allAttrsMaxed } from './upgrades';
-import type { ArtifactId, ElementId } from './types';
+import type { ArtifactId, BonePile, ElementId } from './types';
 import type {
   AnyEnemyKind,
   AttrId,
@@ -147,6 +148,9 @@ export class Game {
   artifactBonus = 0;
   /** Защита от глубокой рекурсии цепных взрывов «Ядовитого клыка» */
   private toxicDepth = 0;
+  /** Кучи костей убитых скелетов: нужно растоптать, пока не собрались обратно */
+  bonePiles: BonePile[] = [];
+  private boneHintShown = false;
   waveIndex = 0;
   waveStatus: WaveStatus = { index: 0, name: '', subtitle: '', totalWaves: STORY_WAVE_COUNT };
   bossName = 'Пожиратель Сумрака';
@@ -336,6 +340,9 @@ export class Game {
     this.pickups = [];
     this.hazards = [];
     this.blasts = [];
+    this.bonePiles = [];
+    this.boneHintShown = false;
+    this.toxicDepth = 0;
     this.nextId = 1;
     this.shake = 0;
     this.shakeTime = 0;
@@ -510,6 +517,7 @@ export class Game {
     this.updateProjectiles(dt);
     this.updateBlasts(dt);
     this.updateHazards(dt);
+    this.updateBonePiles(dt);
     this.updatePickups(dt);
 
     // Регенерация
@@ -1370,6 +1378,10 @@ export class Game {
       if (opts.source === 'weapon' && this.hero.id === 'vyuga' && this.time < enemy.slowUntil) {
         amount *= 1.18;
       }
+      // Костяной пёс после рывка замирает и получает +25% урона
+      if (enemy.kind === 'hound' && enemy.state === 'recover') {
+        amount *= 1.25;
+      }
       if (enemy.shieldUp) amount *= 0.3;
       if (this.stats.executeThreshold > 0 && enemy.hp / enemy.maxHp <= this.stats.executeThreshold) {
         amount *= 1 + this.stats.executeBonus;
@@ -1535,6 +1547,11 @@ export class Game {
   }
 
   private onEnemyKilled(enemy: Enemy, _opts: DamageOptions): void {
+    // Скелеты не умирают окончательно: рассыпаются в кучу костей, которую нужно растоптать
+    if (enemy.kind === 'skeleton' && !enemy.isMiniboss) {
+      this.spawnBonePile(enemy, this.time < enemy.poisonUntil || _opts.element === 'poison');
+      return;
+    }
     this.kills++;
     const isBoss = enemy.isBoss;
     const isMini = enemy.isMiniboss;
@@ -1711,6 +1728,177 @@ export class Game {
       heal: 0,
       artifactId: art.id,
     });
+  }
+
+  // ── Скелеты и кучи костей ──────────────────────────────────────────────────
+
+  private spawnBonePile(enemy: Enemy, wasPoisoned: boolean): void {
+    const x = clamp(enemy.x, PLAY_MIN_X, PLAY_MAX_X);
+    const y = clamp(enemy.y, PLAY_MIN_Y, PLAY_MAX_Y);
+    const def = getEnemyDef('skeleton');
+    this.bonePiles.push({
+      id: this.nextId++,
+      x,
+      y,
+      timer: 6.0,
+      maxTimer: 6.0,
+      xp: enemy.xp,
+      hpMult: Math.max(0.5, enemy.hpScale * 0.7),
+      damageMult: Math.max(0.6, enemy.baseDamage / def.damage),
+      seed: this.rng.angle(),
+      wasPoisoned,
+    });
+    this.fx.ring(x, y, 46, 0.35, '#e8e3d5', 4, false, 8);
+    this.fx.burst(x, y, 12, {
+      colors: ['#e8e3d5', '#d9d2c0', '#ffffff'],
+      speedMin: 40,
+      speedMax: 150,
+      sizeMin: 3,
+      sizeMax: 6,
+      lifeMin: 0.25,
+      lifeMax: 0.5,
+      shape: 'dot',
+      radius: 10,
+      gravity: 80,
+    });
+    this.fx.floater(x, y - 34, 'Кости!', '#e8e3d5', 20, true);
+    this.sfx('hit');
+    if (!this.boneHintShown) {
+      this.boneHintShown = true;
+      this.emit('banner', {
+        title: 'Кости не сдаются!',
+        subtitle: 'Растопчи кучу костей, иначе через 6 секунд скелет соберётся снова!',
+        tone: 'warn',
+        duration: 3100,
+      });
+    }
+  }
+
+  /** Кучи костей: герой растаптывает их при касании, иначе скелет собирается обратно. */
+  private updateBonePiles(dt: number): void {
+    if (this.bonePiles.length === 0) return;
+    const p = this.player;
+    const keep: BonePile[] = [];
+    for (const pile of this.bonePiles) {
+      pile.timer -= dt;
+      const d = Math.hypot(p.x - pile.x, p.y - pile.y);
+      if (d <= p.radius + 20) {
+        // Растоптали!
+        this.kills++;
+        const count = clamp(Math.round(pile.xp / 3), 1, 4);
+        const value = pile.xp / count;
+        for (let i = 0; i < count; i++) {
+          const a = this.rng.angle();
+          this.spawnPickup(pile.x + Math.cos(a) * 10, pile.y + Math.sin(a) * 8, value, 0);
+        }
+        this.fx.ring(pile.x, pile.y + 6, 52, 0.32, '#ffe27a', 5, false, 8);
+        this.fx.burst(pile.x, pile.y, 16, {
+          colors: ['#e8e3d5', '#ffe27a', '#ffffff'],
+          speedMin: 60,
+          speedMax: 220,
+          sizeMin: 3,
+          sizeMax: 7,
+          lifeMin: 0.25,
+          lifeMax: 0.55,
+          shape: 'dot',
+          gravity: 120,
+          radius: 10,
+        });
+        this.fx.floater(pile.x, pile.y - 36, 'ХРУСТ!', '#ffe27a', 25, true);
+        this.sfx('kill');
+        this.addShake(2.5, 0.12);
+        continue;
+      }
+      if (pile.timer <= 0) {
+        // Скелет собрался обратно (с 70% здоровья)
+        const skeleton = this.spawnEnemy('skeleton', {
+          x: pile.x,
+          y: pile.y,
+          hpMult: pile.hpMult,
+          damageMult: pile.damageMult,
+        });
+        skeleton.timer = 0.4;
+        skeleton.attackCd = 1.0;
+        this.fx.ring(pile.x, pile.y, 62, 0.4, '#b18cff', 6, false, 10);
+        this.fx.ring(pile.x, pile.y, 40, 0.28, '#e8e3d5', 4, false, 6);
+        this.fx.burst(pile.x, pile.y, 16, {
+          colors: ['#b18cff', '#e8e3d5', '#ffffff'],
+          speedMin: 50,
+          speedMax: 190,
+          sizeMin: 3,
+          sizeMax: 6,
+          lifeMin: 0.25,
+          lifeMax: 0.5,
+          shape: 'dot',
+        });
+        continue;
+      }
+      keep.push(pile);
+    }
+    this.bonePiles = keep;
+  }
+
+  private drawBonePile(ctx: Ctx, pile: BonePile, t: number): void {
+    const p = this.player;
+    const progress = clamp(pile.timer / pile.maxTimer, 0, 1);
+    const nearEnd = progress < 0.3;
+    const assembling = 1 - progress;
+    const jitterX = nearEnd ? Math.sin(t * 38 + pile.seed) * assembling * 2.4 : 0;
+    const jitterY = nearEnd ? Math.cos(t * 31 + pile.seed) * assembling * 1.6 : 0;
+    ctx.save();
+    ctx.translate(pile.x + jitterX, pile.y + jitterY);
+    // Тень
+    ctx.save();
+    ctx.globalAlpha = 0.28;
+    fillEllipse(ctx, 0, 10, 28, 9, '#0a0a25');
+    ctx.restore();
+    // Кости на земле
+    const bone = '#e8e3d5';
+    const boneDark = '#bdb6a4';
+    inkLine(ctx, -18, 6, 16, -4, COLORS.ink, 8);
+    inkLine(ctx, -18, 6, 16, -4, bone, 3.8);
+    inkLine(ctx, -15, -2, 17, 8, COLORS.ink, 8);
+    inkLine(ctx, -15, -2, 17, 8, boneDark, 3.8);
+    fillCircle(ctx, -20, 7, 4.6, bone, COLORS.ink, 2.6);
+    fillCircle(ctx, 18, -5, 4.6, bone, COLORS.ink, 2.6);
+    fillCircle(ctx, -17, -3, 4.2, boneDark, COLORS.ink, 2.4);
+    fillCircle(ctx, 19, 8, 4.2, boneDark, COLORS.ink, 2.4);
+    // Рёбра
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.arc(-4 + i * 5, 2, 10 - i * 1.4, 0.25, Math.PI - 0.25);
+      ctx.strokeStyle = i % 2 === 0 ? bone : boneDark;
+      ctx.lineWidth = 3.6;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+    // Череп
+    fillCircle(ctx, 4, -10, 11, '#f0ead8', COLORS.ink, 3.6);
+    fillEllipse(ctx, 0, -11, 3, 3.6, '#2b2545');
+    fillEllipse(ctx, 8.5, -11, 3, 3.6, '#2b2545');
+    if (nearEnd) {
+      fillCircle(ctx, 0, -11, 1.3, '#b18cff');
+      fillCircle(ctx, 8.5, -11, 1.3, '#b18cff');
+    }
+    inkLine(ctx, 2, -5, 2, -2, COLORS.ink, 1.8);
+    inkLine(ctx, 6, -5, 6, -2, COLORS.ink, 1.8);
+    // Кольцо-таймер
+    const ringColor = nearEnd ? '#ff6b8a' : '#ffe27a';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(10, 10, 32, 0.7)';
+    ctx.beginPath();
+    ctx.arc(0, 2, 27, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = ringColor;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 2, 27, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+    ctx.stroke();
+    // Подсказка рядом с героем
+    if (Math.hypot(p.x - pile.x, p.y - pile.y) < 230) {
+      outlinedText(ctx, 'РАСТОПЧИ!', 0, -34, nearEnd ? '#ffd0d8' : '#fff4d6', COLORS.ink, 3.2, '900 11px Nunito, sans-serif');
+    }
+    ctx.restore();
   }
 
   protected handleEnemyDeath(enemy: Enemy): void {
@@ -2938,6 +3126,11 @@ export class Game {
       if (enemy.hp <= 0) continue;
       if (this.isVisible(enemy.x, enemy.y, 130)) {
         drawables.push({ y: enemy.y + (enemy.isBoss ? 10 : 0), draw: () => this.drawEnemy(ctx, enemy, t) });
+      }
+    }
+    for (const pile of this.bonePiles) {
+      if (this.isVisible(pile.x, pile.y, 80)) {
+        drawables.push({ y: pile.y, draw: () => this.drawBonePile(ctx, pile, t) });
       }
     }
     const p = this.player;

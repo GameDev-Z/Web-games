@@ -659,4 +659,158 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(after.bossBarHidden).toBe(true);
     expect(after.state).toBe('running');
   });
+
+  test('доработка мобов: паутина оцепеняет, скелеты оставляют кучу костей и собираются обратно', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('iskra', 'story'));
+    await page.waitForTimeout(250);
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.hazards = [];
+      g.blasts = [];
+      g.pickups = [];
+      g.bonePiles = [];
+      g.player.x = 1600;
+      g.player.y = 1200;
+      g.player.attackTimer = 9999;
+      g.player.invuln = 0;
+      // Паутина летит прямо в героя
+      g.spawnEnemyProjectile({
+        kind: 'web',
+        x: g.player.x + 26,
+        y: g.player.y,
+        vx: -70,
+        vy: 0,
+        radius: 10,
+        damage: 5,
+        color: '#eaf6ff',
+        life: 1.5,
+        stunDuration: 0.75,
+        element: 'physical',
+      });
+    });
+    await page.waitForTimeout(220);
+    const stunned = await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 9999;
+      return {
+        stunned: g.player.stunUntil > g.time,
+        remaining: Math.round((g.player.stunUntil - g.time) * 100) / 100,
+        x: g.player.x,
+        dashText: document.querySelector('[data-hud="dash-text"]')?.textContent,
+        dashStunned: document.querySelector('[data-hud="dash-wrap"]')?.classList.contains('is-stunned'),
+      };
+    });
+    expect(stunned.stunned).toBe(true);
+    expect(stunned.remaining).toBeGreaterThan(0.3);
+    expect(stunned.dashText).toContain('Оцепенение');
+    expect(stunned.dashStunned).toBe(true);
+
+    // Во время оцепенения герой не двигается
+    await page.evaluate(() => window.__game.input.setVirtualAxis(1, 0));
+    await page.waitForTimeout(240);
+    const xWhileStunned = await page.evaluate(() => {
+      window.__game.input.setVirtualAxis(0, 0);
+      return window.__game.player.x;
+    });
+    expect(Math.abs(xWhileStunned - stunned.x)).toBeLessThan(6);
+
+    // После окончания оцепенения движение возвращается
+    await page.waitForTimeout(700);
+    await page.evaluate(() => window.__game.input.setVirtualAxis(1, 0));
+    await page.waitForTimeout(300);
+    const xAfterStun = await page.evaluate(() => {
+      window.__game.input.setVirtualAxis(0, 0);
+      return window.__game.player.x;
+    });
+    expect(xAfterStun).toBeGreaterThan(xWhileStunned + 20);
+    await expect(page.locator('[data-hud="dash-text"]')).not.toContainText('Оцепенение');
+
+    // Скелет рассыпается в кучу костей: это ещё не убийство и не опыт
+    const pileSpawned = await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+      g.player.x = 1600;
+      g.player.y = 1200;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.bonePiles = [];
+      const skel = g.debugSpawnTarget(120, 0, 30, 'skeleton');
+      g.damageEnemy(skel, 9999, g.player.x, g.player.y, { source: 'weapon' });
+      return {
+        kills: g.kills,
+        piles: g.bonePiles.length,
+        skeletonEnemies: g.aliveEnemies.filter((e) => e.kind === 'skeleton').length,
+        xpPickups: g.pickups.filter((pk) => pk.value > 0).length,
+        pileX: g.bonePiles[0]?.x,
+        pileY: g.bonePiles[0]?.y,
+      };
+    });
+    expect(pileSpawned.kills).toBe(0);
+    expect(pileSpawned.piles).toBe(1);
+    expect(pileSpawned.skeletonEnemies).toBe(0);
+    expect(pileSpawned.xpPickups).toBe(0);
+    await expect(page.locator('.toast-layer')).toContainText('Кости не сдаются');
+
+    // Растаптываем кучу: только теперь скелет побеждён и выпадает опыт
+    const stomped = await page.evaluate(async () => {
+      const g = window.__game;
+      const pile = g.bonePiles[0];
+      g.player.x = pile.x + 4;
+      g.player.y = pile.y + 2;
+      await new Promise((r) => setTimeout(r, 220));
+      return {
+        piles: g.bonePiles.length,
+        kills: g.kills,
+        pickups: g.pickups.length,
+        xp: g.player.xp,
+        level: g.player.level,
+      };
+    });
+    expect(stomped.piles).toBe(0);
+    expect(stomped.kills).toBe(1);
+    // Искры опыта выпали и уже притянулись к стоящему на куче герою
+    expect(stomped.level > 1 || stomped.xp > 0 || stomped.pickups > 0).toBe(true);
+
+    // Второй скелет: если не растоптать, через 6 секунд он собирается обратно
+    const reassembled = await page.evaluate(async () => {
+      const g = window.__game;
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+      g.player.x = 1600;
+      g.player.y = 1200;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.bonePiles = [];
+      const skel = g.debugSpawnTarget(130, 0, 30, 'skeleton');
+      g.damageEnemy(skel, 9999, g.player.x, g.player.y, { source: 'weapon' });
+      const pile = g.bonePiles[0];
+      const pileX = pile.x;
+      const pileY = pile.y;
+      // Уходим далеко, чтобы не растоптать
+      g.player.x = 1200;
+      g.player.y = 1500;
+      g.pickups = [];
+      const startPiles = g.bonePiles.length;
+      await new Promise((r) => setTimeout(r, 6350));
+      g.enemies = g.enemies.filter((e) => e.x > 0); // ничего не удаляем, просто защита от undefined
+      const skels = g.enemies.filter((e) => e.kind === 'skeleton');
+      return {
+        startPiles,
+        endPiles: g.bonePiles.length,
+        skels: skels.length,
+        hp: skels[0] ? Math.round(skels[0].hp) : 0,
+        maxHp: skels[0] ? Math.round(skels[0].maxHp) : 0,
+        nearPile: skels.some((e) => Math.hypot(e.x - pileX, e.y - pileY) < 90),
+      };
+    });
+    expect(reassembled.startPiles).toBe(1);
+    expect(reassembled.endPiles).toBe(0);
+    expect(reassembled.skels).toBeGreaterThanOrEqual(1);
+    expect(reassembled.nearPile).toBe(true);
+    // Собранный скелет слабее исходного (70% здоровья)
+    expect(reassembled.maxHp).toBeLessThan(35);
+    expect(reassembled.hp).toBeGreaterThan(0);
+  });
 });
