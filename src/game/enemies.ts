@@ -1,7 +1,8 @@
 import { BOSS_BASE_HP, ENEMY_KINDS } from './constants';
-import type { AnyEnemyKind, Enemy, EnemyDef, EnemyKind } from './types';
+import type { AnyEnemyKind, Enemy, EnemyDef, EnemyKind, MiniBossKind } from './types';
 import type { Game } from './Game';
 import { updateBossAI } from './bossAI';
+import { updateMinibossAI } from './minibossAI';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  15 враждебных мобов + босс. У каждого — свой ИИ, сила и особенность.
@@ -285,11 +286,80 @@ export const BOSS_DEF: EnemyDef = {
   isBoss: true,
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+//  Минибоссы: приходят каждые 4 минуты и роняют артефакт
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const MINIBOSS_DEFS: Record<MiniBossKind, EnemyDef> = {
+  slime_king: {
+    kind: 'slime_king',
+    name: 'Король слизней',
+    title: 'Липкий владыка',
+    description:
+      'Огромный слизень в короне, который считает всю поляну своим королевством. Любит прыгать на героя с разбегу и оставляет после себя ядовитые лужи и мелких слизняков.',
+    feature: 'Прыжок с ударной волной, веер ядовитых плевков и призыв слизняков. Роняет артефакт.',
+    threat: 4,
+    unlockWave: 12,
+    radius: 44,
+    hp: 620,
+    speed: 60,
+    damage: 15,
+    xp: 45,
+    cost: 999,
+    color: '#6fe06b',
+    isMiniboss: true,
+    element: 'poison',
+    resist: { fire: -0.3, poison: 0.8, frost: 0.0, storm: 0.0 },
+  },
+  bone_baron: {
+    kind: 'bone_baron',
+    name: 'Костяной барон',
+    title: 'Властелин старого кургана',
+    description:
+      'Древний полководец, который и после смерти не расстался с любимым луком. Держит дистанцию, осыпает героя костяными стрелами и зовёт на подмогу своих лучников.',
+    feature: 'Веер костяных стрел, призыв скелетов-лучников и разгон с тараном. Роняет артефакт.',
+    threat: 4,
+    unlockWave: 12,
+    radius: 38,
+    hp: 700,
+    speed: 68,
+    damage: 16,
+    xp: 50,
+    cost: 999,
+    color: '#d9d2c0',
+    isMiniboss: true,
+    element: 'physical',
+    resist: { fire: -0.15, poison: 0.6, frost: 0.15, storm: 0.1 },
+  },
+  frost_queen: {
+    kind: 'frost_queen',
+    name: 'Ледяная королева',
+    title: 'Хозяйка стужи',
+    description:
+      'Холодная и гордая повелительница зимнего леса. Не подпускает героя близко, осыпает веером льдинок и исчезает в снежной дымке, чтобы появиться в другом месте.',
+    feature: 'Веер и круговая нова льдинок с замедлением, телепорт-метель. Роняет артефакт.',
+    threat: 4,
+    unlockWave: 12,
+    radius: 36,
+    hp: 600,
+    speed: 76,
+    damage: 14,
+    xp: 50,
+    cost: 999,
+    color: '#8fe0ff',
+    isMiniboss: true,
+    element: 'frost',
+    resist: { fire: -0.4, frost: 0.9, storm: 0.15, poison: 0.2 },
+  },
+};
+
 export const ENEMY_DEF_LIST: EnemyDef[] = ENEMY_KINDS.map((k) => ENEMY_DEFS[k]);
-export const ALL_ENEMY_DEFS: EnemyDef[] = [...ENEMY_DEF_LIST, BOSS_DEF];
+export const MINIBOSS_LIST: EnemyDef[] = [MINIBOSS_DEFS.slime_king, MINIBOSS_DEFS.bone_baron, MINIBOSS_DEFS.frost_queen];
+export const ALL_ENEMY_DEFS: EnemyDef[] = [...ENEMY_DEF_LIST, BOSS_DEF, ...MINIBOSS_LIST];
 
 const DEF_MAP: Record<AnyEnemyKind, EnemyDef> = {
   ...ENEMY_DEFS,
+  ...MINIBOSS_DEFS,
   boss: BOSS_DEF,
 };
 
@@ -388,6 +458,19 @@ export function createEnemy(game: Game, def: EnemyDef, id: number, x: number, y:
     enemy.timer = game.rng.range(1.8, 2.8);
   } else if (def.kind === 'crow') {
     enemy.attackCd = game.rng.range(2.2, 4.2);
+  } else if (enemy.isMiniboss) {
+    enemy.state = 'intro';
+    enemy.timer = 1.3;
+    enemy.attackCd = 1.8;
+    enemy.miniState = {
+      mode: 'intro',
+      timer: 1.3,
+      attackIndex: 0,
+      targetX: x,
+      targetY: y,
+      burstLeft: 0,
+      pending: null,
+    };
   }
 
   return enemy;
@@ -465,6 +548,11 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
 
   if (enemy.isBoss) {
     updateBossAI(game, enemy, dt);
+    clampEnemyToArena(game, enemy);
+    return;
+  }
+  if (enemy.isMiniboss) {
+    updateMinibossAI(game, enemy, dt);
     clampEnemyToArena(game, enemy);
     return;
   }

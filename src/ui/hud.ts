@@ -1,6 +1,7 @@
 import { ATTR_DEFS, ATTR_LIST, allAttrsMaxed, getThresholdStatus, getUnlockedAbilityIds } from '../game/upgrades';
 import { HERO_ABILITY_MAP } from '../game/heroAbilities';
 import { getArtifact } from '../game/artifacts';
+import { getEnemyDef } from '../game/enemies';
 import { STORY_BOSS_TIME, STORY_WAVE_COUNT, LEVEL_CAP, ENDLESS_BOSS_INTERVAL } from '../game/constants';
 import type { Game } from '../game/Game';
 import type { AttrId } from '../game/types';
@@ -197,17 +198,26 @@ export class HudController {
       }
     }
 
-    if (boss) {
+    const shownBoss = boss ?? g.miniboss;
+    if (shownBoss) {
       this.bossWrap.hidden = false;
-      const loop = boss.boss?.loop ?? 1;
-      this.els['boss-name'].textContent = loop > 1 ? `${g.bossName} · круг ${loop}` : g.bossName;
-      const phase2 = boss.boss?.phase === 2;
-      this.bossPhase.textContent = phase2 ? 'Фаза II · Ярость' : 'Фаза I';
-      this.bossPhase.classList.toggle('is-enraged', phase2);
-      this.bossFill.style.width = `${Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100)).toFixed(1)}%`;
-      this.els['boss-hp'].textContent = `${formatScore(boss.hp)} / ${formatScore(boss.maxHp)}`;
+      this.bossWrap.classList.toggle('is-miniboss', !boss);
+      if (boss) {
+        const loop = boss.boss?.loop ?? 1;
+        this.els['boss-name'].textContent = loop > 1 ? `${g.bossName} · круг ${loop}` : g.bossName;
+        const phase2 = boss.boss?.phase === 2;
+        this.bossPhase.textContent = phase2 ? 'Фаза II · Ярость' : 'Фаза I';
+        this.bossPhase.classList.toggle('is-enraged', phase2);
+      } else {
+        this.els['boss-name'].textContent = getEnemyDef(shownBoss.kind).name;
+        this.bossPhase.textContent = 'Минибосс';
+        this.bossPhase.classList.remove('is-enraged');
+      }
+      this.bossFill.style.width = `${Math.max(0, Math.min(100, (shownBoss.hp / shownBoss.maxHp) * 100)).toFixed(1)}%`;
+      this.els['boss-hp'].textContent = `${formatScore(shownBoss.hp)} / ${formatScore(shownBoss.maxHp)}`;
     } else {
       this.bossWrap.hidden = true;
+      this.bossWrap.classList.remove('is-miniboss');
     }
 
     // Убийства и счёт
@@ -215,7 +225,7 @@ export class HudController {
     this.els['score'].textContent = formatScore(g.liveScore);
 
     // Атрибуты
-    const attrSig = `${p.attrs.power}|${p.attrs.agility}|${p.attrs.vitality}|${p.attrs.arcana}`;
+    const attrSig = `${p.attrs.power}|${p.attrs.agility}|${p.attrs.vitality}|${p.attrs.arcana}|${p.attrs.element}|${p.attrs.resilience}|${p.attrs.luck}`;
     if (attrSig !== this.lastAttrSig) {
       this.lastAttrSig = attrSig;
       this.renderAttrs(p.attrs);

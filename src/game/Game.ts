@@ -8,6 +8,7 @@ import {
   FIXED_DT,
   LEVEL_CAP,
   MAX_FRAME_DT,
+  MINIBOSS_INTERVAL,
   PLAY_MAX_X,
   PLAY_MAX_Y,
   PLAY_MIN_X,
@@ -61,13 +62,14 @@ import type {
   RunStats,
   Vec,
 } from './types';
-import { getEnemyDef, createEnemy, updateEnemyAI, handleEnemyDeath, BOSS_DEF, ENEMY_DEFS } from './enemies';
+import { getEnemyDef, createEnemy, updateEnemyAI, handleEnemyDeath, BOSS_DEF, ENEMY_DEFS, MINIBOSS_DEFS } from './enemies';
 import { ARTIFACTS, artifactPotency, getArtifact, rollArtifact } from './artifacts';
 import { bossChargeTarget } from './bossAI';
 import {
   STORY_WAVES,
   enemyScaling,
   endlessBossScaling,
+  minibossScaling,
   getWaveDef,
   newKindsOnWave,
   storyTimeLeft,
@@ -150,6 +152,10 @@ export class Game {
   bossName = 'Пожиратель Сумрака';
   bossSpawned = false;
   bossLoop = 0;
+  /** Активный минибосс (каждые 4 минуты) */
+  miniboss: Enemy | null = null;
+  minibossCount = 0;
+  nextMinibossTime = MINIBOSS_INTERVAL;
   levelUpChoices: AttrId[] = [];
   /** Колбэк для звуковых эффектов (подключается из UI). */
   onSfx?: (name: string) => void;
@@ -320,6 +326,9 @@ export class Game {
     this.boss = null;
     this.bossSpawned = false;
     this.bossLoop = 0;
+    this.miniboss = null;
+    this.minibossCount = 0;
+    this.nextMinibossTime = MINIBOSS_INTERVAL;
     this.bossName = 'Пожиратель Сумрака';
     this.levelUpChoices = [];
     this.enemies = [];
@@ -517,9 +526,10 @@ export class Game {
     // Камера: в бою с боссом кадрируем так, чтобы оба оставались в поле зрения
     let camTX = p.x;
     let camTY = p.y;
-    if (this.boss && this.boss.hp > 0) {
-      camTX += clamp((this.boss.x - p.x) * 0.3, -170, 170);
-      camTY += clamp((this.boss.y - p.y) * 0.3, -150, 150) - 40;
+    const focusEnemy = this.boss && this.boss.hp > 0 ? this.boss : this.miniboss && this.miniboss.hp > 0 ? this.miniboss : null;
+    if (focusEnemy) {
+      camTX += clamp((focusEnemy.x - p.x) * 0.3, -170, 170);
+      camTY += clamp((focusEnemy.y - p.y) * 0.35, -175, 175) - 55;
     }
     this.camera.follow(camTX, camTY, dt, 6);
   }
@@ -1531,6 +1541,8 @@ export class Game {
     const wasPoisoned = this.time < enemy.poisonUntil || _opts.element === 'poison';
     if (isBoss) {
       this.onBossDefeated(enemy);
+    } else if (isMini) {
+      this.onMinibossDefeated(enemy);
     } else {
       this.sfx('kill');
       this.handleEnemyDeath(enemy);
@@ -1859,7 +1871,7 @@ export class Game {
     return amount;
   }
 
-  protected addShake(amp: number, time = 0.18): void {
+  addShake(amp: number, time = 0.18): void {
     this.shake = Math.max(this.shake, amp);
     this.shakeTime = Math.max(this.shakeTime, time);
   }
@@ -1920,7 +1932,11 @@ export class Game {
         this.enterWave(idx);
       }
       if (this.bossSpawned || this.boss) return;
-      this.spawnFromWave(getWaveDef('story', idx), dt, 1, idx);
+      // Каждые 4 минуты в сюжете появляется минибосс (на 4:00, до финального босса)
+      if (this.time >= this.nextMinibossTime && !this.miniboss) {
+        this.spawnMiniboss();
+      }
+      this.spawnFromWave(getWaveDef('story', idx), dt, this.miniboss ? 0.65 : 1, idx);
       return;
     }
 
@@ -1932,7 +1948,57 @@ export class Game {
     if (this.time >= this.endlessBossTimer && !this.boss && !this.bossSpawned) {
       this.spawnEndlessBoss();
     }
-    this.spawnFromWave(getWaveDef('endless', idx), dt, this.boss ? 0.35 : 1, idx);
+    // Минибосс не появляется одновременно с основным боссом — ждёт его поражения
+    if (this.time >= this.nextMinibossTime && !this.miniboss && !this.boss && !this.bossSpawned) {
+      this.spawnMiniboss();
+    }
+    this.spawnFromWave(getWaveDef('endless', idx), dt, this.boss ? 0.35 : this.miniboss ? 0.7 : 1, idx);
+  }
+
+  /** Появление минибосса: каждые 4 минуты, тип чередуется, с него падает артефакт. */
+  protected spawnMiniboss(): void {
+    const order = ['slime_king', 'bone_baron', 'frost_queen'] as const;
+    const kind = order[this.minibossCount % order.length];
+    this.minibossCount++;
+    const def = MINIBOSS_DEFS[kind];
+    const waveIdx = Math.max(0, this.time > 0 ? Math.floor(this.time / WAVE_DURATION) : this.waveStatus.index);
+    const count = this.minibossCount;
+    const scaling = minibossScaling(this.mode, waveIdx, count);
+    const hpMult = scaling.hpMult;
+    const damageMult = scaling.damageMult;
+    const pos = this.bossSpawnPoint(245);
+    const mini = this.spawnEnemy(kind, { x: pos.x, y: pos.y, hpMult, damageMult });
+    mini.state = 'intro';
+    mini.timer = 1.4;
+    mini.attackCd = 2.0;
+    if (mini.miniState) {
+      mini.miniState.mode = 'intro';
+      mini.miniState.timer = 1.4;
+    }
+    // Следующий минибосс — через 4 минуты от текущего слота
+    this.nextMinibossTime = (Math.floor(this.time / MINIBOSS_INTERVAL) + 1) * MINIBOSS_INTERVAL;
+    const color = def.color;
+    this.fx.ring(mini.x, mini.y, 210, 0.75, color, 12, false, 30);
+    this.fx.ring(mini.x, mini.y, 130, 0.5, '#fff4d6', 6, false, 18);
+    this.fx.burst(mini.x, mini.y, 24, {
+      colors: [color, '#ffd15c', '#ffffff'],
+      speedMin: 80,
+      speedMax: 300,
+      sizeMin: 4,
+      sizeMax: 8,
+      lifeMin: 0.35,
+      lifeMax: 0.7,
+      shape: 'star',
+    });
+    this.addShake(7, 0.4);
+    this.sfx('bossRoar');
+    this.pushLog(`Минибосс: ${def.name}!`);
+    this.emit('banner', {
+      title: `МИНИБОСС · ${def.name}`,
+      subtitle: `${def.feature}`,
+      tone: 'boss',
+      duration: 3200,
+    });
   }
 
   /** Тратит накопленную «энергию волны» на спавн врагов из пула. */
@@ -1966,10 +2032,10 @@ export class Game {
     }
   }
 
-  private bossSpawnPoint(): Vec {
+  private bossSpawnPoint(distance = 285): Vec {
     const bx = clamp(this.player.x, PLAY_MIN_X + 130, PLAY_MAX_X - 130);
-    let by = this.player.y - 285;
-    if (by < PLAY_MIN_Y + 140) by = this.player.y + 285;
+    let by = this.player.y - distance;
+    if (by < PLAY_MIN_Y + 140) by = this.player.y + distance;
     by = clamp(by, PLAY_MIN_Y + 140, PLAY_MAX_Y - 140);
     return { x: bx, y: by };
   }
@@ -1978,6 +2044,11 @@ export class Game {
     this.bossSpawned = true;
     this.bossLoop = 1;
     this.bossName = BOSS_DEF.name;
+    // Финальный босс не делит арену с минибоссом: если тот ещё жив, тьма поглощает его
+    if (this.miniboss) {
+      this.miniboss.hp = 0;
+      this.miniboss = null;
+    }
     const pos = this.bossSpawnPoint();
     const boss = this.spawnEnemy('boss', { x: pos.x, y: pos.y, hpMult: 1, damageMult: 1 });
     if (boss.boss) {
@@ -2071,6 +2142,8 @@ export class Game {
     this.enemies.push(enemy);
     if (enemy.isBoss) {
       this.boss = enemy;
+    } else if (enemy.isMiniboss) {
+      this.miniboss = enemy;
     }
     return enemy;
   }
@@ -2091,6 +2164,35 @@ export class Game {
       x: clamp(this.player.x + Math.cos(angle) * spawnRadius, PLAY_MIN_X + 40, PLAY_MAX_X - 40),
       y: clamp(this.player.y + Math.sin(angle) * spawnRadius, PLAY_MIN_Y + 40, PLAY_MAX_Y - 40),
     };
+  }
+
+  protected onMinibossDefeated(enemy: Enemy): void {
+    const def = getEnemyDef(enemy.kind);
+    if (this.miniboss === enemy) this.miniboss = null;
+    this.sfx('bossDefeat');
+    this.addShake(9, 0.45);
+    this.screenFlash(def.color, 0.26);
+    this.fx.ring(enemy.x, enemy.y, 250, 0.7, def.color, 13, false, 30);
+    this.fx.ring(enemy.x, enemy.y, 165, 0.5, '#ffe27a', 7, false, 20);
+    this.fx.burst(enemy.x, enemy.y, 36, {
+      colors: [def.color, '#ffe27a', '#fff4d6', '#ffffff'],
+      speedMin: 110,
+      speedMax: 420,
+      sizeMin: 5,
+      sizeMax: 10,
+      lifeMin: 0.45,
+      lifeMax: 0.9,
+      shape: 'star',
+    });
+    // Главная награда минибосса — артефакт (или компенсация, если все 20 уже собраны)
+    this.spawnArtifactPickup(enemy.x, enemy.y);
+    this.pushLog(`Минибосс повержен: ${def.name}!`);
+    this.emit('banner', {
+      title: 'МИНИБОСС ПОВЕРЖЕН!',
+      subtitle: `${def.name} роняет артефакт — подбери его!`,
+      tone: 'good',
+      duration: 2900,
+    });
   }
 
   protected onBossDefeated(enemy: Enemy): void {
@@ -2136,6 +2238,7 @@ export class Game {
     if (this.mode === 'story') {
       // Победа: короткая пауза на салют, затем экран рассвета
       this.victoryCountdown = 1.6;
+      this.miniboss = null;
       this.player.invuln = 99;
       this.player.hp = Math.max(this.player.hp, Math.min(this.stats.maxHp, this.player.hp));
       for (const e of this.enemies) {
@@ -3248,6 +3351,135 @@ export class Game {
           ctx.fillStyle = phaseColor;
           ctx.beginPath();
           ctx.ellipse(e.x, e.y + 40, 70, 22, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // Телеграфы минибоссов
+      if (e.isMiniboss && e.miniState) {
+        const ms = e.miniState;
+        const defColor = getEnemyDef(e.kind).color;
+        if (ms.mode === 'intro') {
+          ctx.save();
+          ctx.globalAlpha = 0.35 + Math.sin(t * 10) * 0.12;
+          ctx.strokeStyle = defColor;
+          ctx.lineWidth = 5;
+          ctx.setLineDash([14, 10]);
+          ctx.lineDashOffset = -t * 50;
+          ctx.beginPath();
+          ctx.arc(e.x, e.y, 100 + Math.sin(t * 6) * 8, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        } else if (ms.mode === 'windup') {
+          if (e.kind === 'slime_king' && ms.pending === 'slam') {
+            const pr = 1 - clamp(ms.timer / 0.72, 0, 1);
+            ctx.save();
+            ctx.globalAlpha = 0.18 + pr * 0.22;
+            fillCircle(ctx, ms.targetX, ms.targetY, 128, '#b9ef5a');
+            ctx.globalAlpha = 0.85;
+            ctx.strokeStyle = '#b9ef5a';
+            ctx.lineWidth = 5;
+            ctx.setLineDash([12, 9]);
+            ctx.lineDashOffset = -t * 45;
+            ctx.beginPath();
+            ctx.arc(ms.targetX, ms.targetY, 128, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.globalAlpha = 0.65;
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(ms.targetX, ms.targetY, Math.max(6, 128 * (1 - pr)), 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          } else if (e.kind === 'bone_baron' && ms.pending === 'charge') {
+            const la = e.lockedAngle ?? Math.atan2(ms.targetY - e.y, ms.targetX - e.x);
+            ctx.save();
+            ctx.globalAlpha = 0.45;
+            ctx.strokeStyle = '#ff5d73';
+            ctx.lineWidth = 20;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(e.x + Math.cos(la) * 26, e.y + Math.sin(la) * 26);
+            ctx.lineTo(ms.targetX, ms.targetY);
+            ctx.stroke();
+            ctx.globalAlpha = 0.9;
+            ctx.lineWidth = 5;
+            ctx.setLineDash([18, 12]);
+            ctx.lineDashOffset = -t * 80;
+            ctx.beginPath();
+            ctx.moveTo(e.x + Math.cos(la) * 26, e.y + Math.sin(la) * 26);
+            ctx.lineTo(ms.targetX, ms.targetY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.globalAlpha = 0.22;
+            fillCircle(ctx, ms.targetX, ms.targetY, 100, '#ff5d73');
+            ctx.globalAlpha = 0.85;
+            ctx.strokeStyle = '#ff5d73';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.arc(ms.targetX, ms.targetY, 100, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          } else if (e.kind === 'bone_baron' && ms.pending === 'volley') {
+            const pr = 1 - clamp(ms.timer / 0.55, 0, 1);
+            ctx.save();
+            for (let i = -2; i <= 2; i++) {
+              const a = e.facing + i * 0.2;
+              ctx.globalAlpha = 0.2 + pr * 0.35;
+              ctx.strokeStyle = '#ffd15c';
+              ctx.lineWidth = 4;
+              ctx.setLineDash([14, 12]);
+              ctx.lineDashOffset = -t * 70;
+              ctx.beginPath();
+              ctx.moveTo(e.x + Math.cos(a) * 30, e.y + Math.sin(a) * 30);
+              ctx.lineTo(e.x + Math.cos(a) * 190, e.y + Math.sin(a) * 190);
+              ctx.stroke();
+            }
+            ctx.restore();
+          } else if (e.kind === 'bone_baron' && ms.pending === 'summon') {
+            ctx.save();
+            ctx.globalAlpha = 0.5 + Math.sin(t * 12) * 0.15;
+            ctx.strokeStyle = '#b18cff';
+            ctx.lineWidth = 4;
+            ctx.setLineDash([10, 8]);
+            ctx.lineDashOffset = t * 35;
+            ctx.beginPath();
+            ctx.arc(e.x, e.y, 88, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          } else if (e.kind === 'frost_queen') {
+            const isNova = ms.pending === 'nova';
+            const dur = isNova ? 0.6 : 0.45;
+            const pr = 1 - clamp(ms.timer / dur, 0, 1);
+            const rad = isNova ? 118 : 86;
+            ctx.save();
+            ctx.globalAlpha = 0.14 + pr * 0.2;
+            fillCircle(ctx, e.x, e.y, rad, '#8fe0ff');
+            ctx.globalAlpha = 0.85;
+            ctx.strokeStyle = '#8fe0ff';
+            ctx.lineWidth = 4;
+            ctx.setLineDash(isNova ? [12, 9] : [8, 7]);
+            ctx.lineDashOffset = -t * 45;
+            ctx.beginPath();
+            ctx.arc(e.x, e.y, rad, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.globalAlpha = 0.6;
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(e.x, e.y, Math.max(5, rad * (1 - pr)), 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        } else if (ms.mode === 'dash') {
+          ctx.save();
+          ctx.globalAlpha = 0.35;
+          ctx.fillStyle = '#ffd15c';
+          ctx.beginPath();
+          ctx.ellipse(e.x, e.y + 32, 58, 18, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }

@@ -299,6 +299,16 @@ export function endlessBossScaling(bossNumber: number, waveIndex: number): { hpM
   };
 }
 
+/** Параметры минибосса (1-based номер появления) с учётом волны и режима. */
+export function minibossScaling(mode: ModeId, waveIndex: number, count = 1): { hpMult: number; damageMult: number } {
+  const base = enemyScaling(mode, waveIndex);
+  const k = Math.max(1, count);
+  return {
+    hpMult: base.hpMult * (0.95 + 0.22 * (k - 1)),
+    damageMult: base.damageMult * (1 + 0.08 * (k - 1)),
+  };
+}
+
 /** Время до финального босса в сюжетном режиме. */
 export function storyTimeLeft(time: number): number {
   return Math.max(0, STORY_BOSS_TIME - time);

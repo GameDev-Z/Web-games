@@ -67,7 +67,8 @@ export type EnemyKind =
   | 'wisp';
 
 export type BossKind = 'boss';
-export type AnyEnemyKind = EnemyKind | BossKind;
+export type MiniBossKind = 'slime_king' | 'bone_baron' | 'frost_queen';
+export type AnyEnemyKind = EnemyKind | BossKind | MiniBossKind;
 
 export type AttackType = 'bolt' | 'bomb' | 'shard' | 'slash' | 'chain';
 
@@ -378,6 +379,7 @@ export interface MiniBossState {
   targetX: number;
   targetY: number;
   burstLeft: number;
+  pending: 'slam' | 'spit' | 'volley' | 'summon' | 'charge' | 'fan' | 'nova' | 'blink' | null;
 }
 
 export interface Enemy {
