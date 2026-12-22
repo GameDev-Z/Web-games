@@ -50,9 +50,9 @@ describe('hostile bestiary', () => {
     expect(hpValues.size).toBeGreaterThanOrEqual(10);
   });
 
-  it('covers all unlock waves from 1 to 8', () => {
+  it('covers every unlock wave from 1 to 12', () => {
     const waves = new Set(ENEMY_DEF_LIST.map((e) => e.unlockWave));
-    for (let wave = 1; wave <= 8; wave++) {
+    for (let wave = 1; wave <= 12; wave++) {
       expect(waves.has(wave)).toBe(true);
     }
   });
