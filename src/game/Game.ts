@@ -922,6 +922,7 @@ export class Game {
         const jumps = (hero.chainJumps ?? 2) + stats.chainJumpsBonus + 1; // +1 — пассивка Мольфара
         const falloff = hero.chainFalloff ?? 0.72;
         const hit = new Set<number>();
+        const primary = current;
         let dmg = baseDamage;
         let fxX = p.x + Math.cos(p.aim) * 30;
         let fxY = p.y + Math.sin(p.aim) * 30 - 12;
@@ -945,6 +946,23 @@ export class Game {
           fxY = current.y - 6;
           dmg *= falloff;
           current = this.findNearestEnemy(fxX, fxY, hero.chainJumpRange ?? 220, hit);
+        }
+        // Эхо бури: если цепь не нашла достаточно целей, неиспользованные разряды возвращаются в первую цель
+        if (primary && primary.hp > 0 && hit.size < jumps + 1) {
+          const echoes = jumps + 1 - hit.size;
+          for (let i = 0; i < echoes; i++) {
+            this.fx.lightning(p.x, p.y - 10, primary.x, primary.y - 6, '#ffe27a', 4.5, 0.17);
+            this.damageEnemy(primary, baseDamage * 0.5, p.x, p.y, {
+              source: 'weapon',
+              element: hero.element,
+              knockback: 10,
+              color: '#ffe27a',
+              allowSplash: false,
+              splashOnHit: false,
+            });
+            if (primary.hp <= 0) break;
+          }
+          this.fx.ring(p.x, p.y, 64, 0.26, '#ffe27a', 4);
         }
         this.addShake(2.5, 0.12);
         break;
@@ -3031,7 +3049,7 @@ export class Game {
       time: this.time,
       kills: this.kills,
       level: this.player.level,
-      wave: this.waveStatus.index + 1,
+      wave: Math.min(this.waveStatus.totalWaves ?? Number.MAX_SAFE_INTEGER, this.waveStatus.index + 1),
       bossKills: this.bossKills,
       damageDealt: Math.round(this.damageDealt),
       damageTaken: Math.round(this.damageTaken),

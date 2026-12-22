@@ -58,7 +58,7 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
   wind_feather: {
     id: 'wind_feather',
     name: 'Пёрышко ветра',
-    icon: '🪶',
+    icon: '🍃',
     color: '#d7f7ff',
     description: '+10% к скорости передвижения. Перезарядка рывка −20%.',
     flavor: 'Его обронил ветер, спешивший на север.',
@@ -114,7 +114,7 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
   lucky_coin: {
     id: 'lucky_coin',
     name: 'Счастливая монетка',
-    icon: '🪙',
+    icon: '💰',
     color: '#ffd15c',
     description: '+20% к эффектам всех остальных артефактов.',
     flavor: 'Вечно падает орлом вверх — если не смотреть.',
@@ -122,7 +122,7 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
   mirror_shield: {
     id: 'mirror_shield',
     name: 'Зеркальный щит',
-    icon: '🪞',
+    icon: '🛡️',
     color: '#b6f5ff',
     description: '+12% к сопротивлению стихиям. Входящий урон −5%.',
     flavor: 'Отражает не всё, но достаточно, чтобы обидеться.',

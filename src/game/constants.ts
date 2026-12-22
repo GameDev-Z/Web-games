@@ -15,7 +15,7 @@ export const MAX_FRAME_DT = 0.1;
 
 export const ATTR_MIN = 1;
 export const ATTR_MAX = 10;
-export const LEVEL_CAP = 60;
+export const LEVEL_CAP = 70;
 /** Базовые «героические» атрибуты, открывающие способности на 3 / 6 / 10 */
 export const CORE_ATTR_IDS = ['power', 'agility', 'vitality', 'arcana'] as const;
 /** Суммарное число очков атрибутов (7 атрибутов × 9 возможных прибавок) */
