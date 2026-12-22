@@ -440,6 +440,7 @@ export class Game {
       barrierFlash: 0,
       hasteUntil: 0,
       hasteFactor: 1,
+      damageSources: [],
     };
 
     this.fx.clear();
@@ -2256,6 +2257,9 @@ export class Game {
           radius: 10,
         });
         this.fx.floater(pile.x, pile.y - 36, 'ХРУСТ!', '#ffe27a', 25, true);
+        if (pile.xp > 0) {
+          this.fx.floater(pile.x, pile.y - 58, `+${Math.round(pile.xp)} опыта`, '#7ef0ff', 19, false);
+        }
         this.sfx('kill');
         this.addShake(2.5, 0.12);
         continue;
@@ -2427,10 +2431,21 @@ export class Game {
 
   // ── Урон игроку и поражение ────────────────────────────────────────────────
 
-  damagePlayer(rawDamage: number, fromX?: number, fromY?: number, element: ElementId = 'physical'): number {
+  damagePlayer(
+    rawDamage: number,
+    fromX?: number,
+    fromY?: number,
+    element: ElementId = 'physical',
+    sourceId?: string,
+  ): number {
     if (this.state !== 'running') return 0;
     const p = this.player;
+    // Глобальная неуязвимость остаётся только у рывка/возрождения/старта
     if (p.invuln > 0 || p.hp <= 0) return 0;
+    // Недавние источники урона: одна и та же сущность бьёт не чаще раза в 0.5 с
+    p.damageSources = p.damageSources.filter((s) => s.until > this.time);
+    if (sourceId && p.damageSources.some((s) => s.id === sourceId)) return 0;
+    if (sourceId) p.damageSources.push({ id: sourceId, until: this.time + 0.5 });
     const stats = this.stats;
     let incoming = rawDamage * stats.damageTakenMult;
     if (element !== 'physical') {
@@ -2463,7 +2478,6 @@ export class Game {
       }
       if (remaining <= 0.001) {
         p.hitFlash = Math.max(p.hitFlash, 0.12);
-        p.invuln = 0.5;
         return absorbed;
       }
     }
@@ -2471,7 +2485,8 @@ export class Game {
     const amount = remaining;
     p.hp -= amount;
     this.damageTaken += amount;
-    p.invuln = 0.5;
+    // Получение урона больше не даёт глобальных фреймов неуязвимости:
+    // защищает только список уникальных источников за последние 0,5 с
     p.hitFlash = 0.3;
     this.sfx('hurt');
     this.addShake(7, 0.25);
@@ -3041,7 +3056,7 @@ export class Game {
         if (d < enemy.radius + p.radius - 4 && enemy.attackCd <= 0) {
           const isBossCharge = enemy.isBoss && enemy.boss?.mode === 'charge';
           const dmg = enemy.damage * (isBossCharge ? 1.35 : 1);
-          const dealt = this.damagePlayer(dmg, enemy.x, enemy.y, enemy.element);
+          const dealt = this.damagePlayer(dmg, enemy.x, enemy.y, enemy.element, `enemy:${enemy.id}`);
           if (dealt > 0) {
             enemy.attackCd = enemy.isBoss ? 0.8 : enemy.isMiniboss ? 0.9 : 0.85;
             if (this.stats.contactThorns > 0) {
@@ -3133,7 +3148,7 @@ export class Game {
         if (Math.hypot(p.x - pr.x, p.y - pr.y) <= pr.radius + p.radius - 2) {
           let hit = false;
           if (p.invuln <= 0) {
-            const dealt = this.damagePlayer(pr.damage, pr.x - pr.vx * 0.05, pr.y - pr.vy * 0.05, pr.element);
+            const dealt = this.damagePlayer(pr.damage, pr.x - pr.vx * 0.05, pr.y - pr.vy * 0.05, pr.element, `projectile:${pr.id}`);
             hit = dealt > 0;
             if (hit) {
               if (pr.slowFactor !== undefined && pr.slowDuration) {
@@ -3340,7 +3355,7 @@ export class Game {
         });
         this.addShake(b.source === 'shockwave' ? 8 : 4, 0.25);
         if (Math.hypot(p.x - b.x, p.y - b.y) <= b.radius + p.radius * 0.5) {
-          const dealt = this.damagePlayer(b.damage, b.x, b.y, element);
+          const dealt = this.damagePlayer(b.damage, b.x, b.y, element, `blast:${b.id}`);
           if (dealt > 0 && b.slowFactor !== undefined && b.slowDuration) {
             this.applyPlayerSlow(b.slowFactor, b.slowDuration);
           }
@@ -3374,7 +3389,7 @@ export class Game {
             }
           }
         } else if (Math.hypot(p.x - h.x, p.y - h.y) <= h.radius + p.radius * 0.35) {
-          this.damagePlayer(h.damagePerSec * 0.55, h.x, h.y, h.element ?? 'poison');
+          this.damagePlayer(h.damagePerSec * 0.55, h.x, h.y, h.element ?? 'poison', `hazard:${h.id}`);
         }
       }
     }
@@ -4680,6 +4695,7 @@ export class Game {
     p.barrierMax = 0;
     p.hasteUntil = 0;
     p.hasteFactor = 1;
+    p.damageSources = [];
   }
 
   debugSetTime(seconds: number): void {
