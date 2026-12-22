@@ -282,7 +282,7 @@ export const BOSS_DEF: EnemyDef = {
   xp: 150,
   cost: 999,
   color: '#7b4bd1',
-    element: 'storm', resist: { fire: 0.15, frost: 0.15, storm: 0.3, poison: 0.2 },
+    element: 'storm', resist: { fire: 0.15, frost: 0.15, storm: 0.15, poison: 0.2 },
   isBoss: true,
 };
 
