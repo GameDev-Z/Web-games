@@ -66,7 +66,7 @@ import type {
   Vec,
 } from './types';
 import { getEnemyDef, createEnemy, updateEnemyAI, handleEnemyDeath, BOSS_DEF, ENEMY_DEFS, MINIBOSS_DEFS } from './enemies';
-import { ARTIFACTS, artifactPotency, getArtifact, rollArtifact } from './artifacts';
+import { ARTIFACT_LIST, artifactChoices, artifactPotency, getArtifact } from './artifacts';
 import { bossChargeTarget } from './bossAI';
 import {
   MINIBOSS_ROTATION,
@@ -167,6 +167,11 @@ export class Game {
   minibossCount = 0;
   nextMinibossTime = MINIBOSS_INTERVAL;
   levelUpChoices: AttrId[] = [];
+  /** Три артефакта, предложенные на выбор (пусто, если выбора нет) */
+  artifactOffer: ArtifactId[] = [];
+  /** Очередь наград-артефактов, ожидающих выбора (уровень / минибосс) */
+  private pendingArtifactSources: Array<'level' | 'miniboss'> = [];
+  private artifactOfferSource: 'level' | 'miniboss' = 'level';
   /** Колбэк для звуковых эффектов (подключается из UI). */
   onSfx?: (name: string) => void;
 
@@ -348,6 +353,9 @@ export class Game {
     this.pendingSpawnKind = null;
     this.bossName = 'Пожиратель Сумрака';
     this.levelUpChoices = [];
+    this.artifactOffer = [];
+    this.pendingArtifactSources = [];
+    this.artifactOfferSource = 'level';
     this.enemies = [];
     this.projectiles = [];
     this.pickups = [];
@@ -504,8 +512,13 @@ export class Game {
       this.emit('levelupResolved', { level: p.level, remaining: p.pendingLevelUps });
     } else {
       this.levelUpChoices = [];
-      this.setState('running');
       this.emit('levelupResolved', { level: p.level, remaining: 0 });
+      if (this.pendingArtifactSources.length > 0) {
+        // Сначала выбираем атрибут на уровне, затем — артефакт-награду
+        this.openArtifactChoice();
+      } else {
+        this.setState('running');
+      }
     }
   }
 
@@ -1680,7 +1693,6 @@ export class Game {
     });
   }
 
-  /** Хук смерти обычного врага: деление слизней, споры грибов, взрыв поганки и т.д. */
   // ── Артефакты ──────────────────────────────────────────────────────────────
 
   /** Текущая сила артефактов (Удача + «Счастливая монетка»). */
@@ -1688,7 +1700,7 @@ export class Game {
     return artifactPotency(this.player.attrs.luck, this.player.artifacts);
   }
 
-  /** Выдаёт артефакт герою, пересчитывает статы и уведомляет UI. */
+  /** Выдаёт артефакт герою, пересчитывает статы, играет спецэффекты и уведомляет UI. */
   grantArtifact(id: ArtifactId, source: 'level' | 'miniboss' | 'overflow' = 'level'): boolean {
     const p = this.player;
     if (p.artifacts.includes(id)) return false;
@@ -1703,10 +1715,107 @@ export class Game {
     p.maxDashCharges = this.stats.dashCharges;
     p.dashCharges = Math.min(p.dashCharges, p.maxDashCharges);
     const art = getArtifact(id);
-    this.fx.ring(p.x, p.y, 112, 0.6, art.color, 7, false, 20);
+    // Торжественные спецэффекты получения: кольца, вспышка, фейерверк и имя артефакта
+    this.fx.ring(p.x, p.y, 168, 0.72, art.color, 10, false, 24);
+    this.fx.ring(p.x, p.y, 112, 0.6, '#ffe27a', 7, false, 20);
     this.fx.ring(p.x, p.y, 70, 0.4, '#fff4d6', 4, false, 12);
+    this.fx.burst(p.x, p.y, 34, {
+      colors: [art.color, '#ffd15c', '#fff4d6', '#ff8fc7', '#ffffff'],
+      speedMin: 80,
+      speedMax: 330,
+      sizeMin: 4,
+      sizeMax: 9,
+      lifeMin: 0.45,
+      lifeMax: 0.95,
+      shape: 'star',
+    });
+    this.fx.floater(p.x, p.y - 76, art.name, art.color, 25, true);
+    this.screenFlash(art.color, 0.24);
+    this.addShake(3.5, 0.2);
+    this.sfx('artifact');
+    this.pushLog(`Артефакт получен: ${art.name}`);
+    this.emit('artifact', { artifact: art, source, count: p.artifacts.length });
+    return true;
+  }
+
+  /**
+   * Запрашивает награду-артефакт: игрок выбирает один из трёх вариантов.
+   * Если все 20 уже собраны — сразу начисляется компенсация.
+   */
+  requestArtifactReward(source: 'level' | 'miniboss' = 'level'): void {
+    const p = this.player;
+    if (ARTIFACT_LIST.every((a) => p.artifacts.includes(a.id))) {
+      this.grantOverflowReward();
+      return;
+    }
+    this.pendingArtifactSources.push(source);
+    if (this.state === 'running' && p.pendingLevelUps === 0) {
+      this.openArtifactChoice();
+    }
+  }
+
+  /** Открывает следующее окно выбора артефакта из очереди (или продолжает забег). */
+  protected openArtifactChoice(): void {
+    const p = this.player;
+    while (this.pendingArtifactSources.length > 0) {
+      const source = this.pendingArtifactSources.shift()!;
+      const choices = artifactChoices(p.artifacts, this.rng, 3);
+      if (choices.length === 0) {
+        this.grantOverflowReward();
+        continue;
+      }
+      this.artifactOfferSource = source;
+      this.artifactOffer = choices.map((a) => a.id);
+      this.setState('artifact');
+      this.sfx('artifactOffer');
+      this.emit('artifactChoice', {
+        choices: [...this.artifactOffer],
+        source,
+        count: p.artifacts.length,
+        total: ARTIFACT_LIST.length,
+        power: this.artifactPower,
+      });
+      return;
+    }
+    // Все оставшиеся награды превратились в компенсацию
+    this.artifactOffer = [];
+    if (p.pendingLevelUps > 0) {
+      this.openLevelUp();
+    } else {
+      this.setState('running');
+      this.emit('artifactResolved', { remaining: 0 });
+    }
+  }
+
+  /** Игрок выбрал одну из трёх карточек артефакта. */
+  chooseArtifact(id: ArtifactId): void {
+    if (this.state !== 'artifact') return;
+    const p = this.player;
+    if (!this.artifactOffer.includes(id)) return;
+    const source = this.artifactOfferSource;
+    this.artifactOffer = [];
+    const granted = this.grantArtifact(id, source);
+    if (granted) {
+      this.pushLog(`Выбран артефакт: ${getArtifact(id).name}`);
+    }
+    if (this.pendingArtifactSources.length > 0) {
+      this.openArtifactChoice();
+    } else if (p.pendingLevelUps > 0) {
+      this.openLevelUp();
+    } else {
+      this.setState('running');
+      this.emit('artifactResolved', { remaining: 0 });
+    }
+  }
+
+  /** Компенсация, когда все 20 артефактов уже собраны. */
+  private grantOverflowReward(): void {
+    const p = this.player;
+    p.hp = Math.min(this.stats.maxHp, p.hp + 25);
+    this.artifactBonus += 250;
+    this.fx.ring(p.x, p.y, 130, 0.55, '#ffd15c', 8, false, 18);
     this.fx.burst(p.x, p.y, 24, {
-      colors: [art.color, '#ffd15c', '#fff4d6', '#ff8fc7'],
+      colors: ['#ffd15c', '#fff4d6', '#ff8fc7', '#ffffff'],
       speedMin: 70,
       speedMax: 260,
       sizeMin: 4,
@@ -1715,30 +1824,15 @@ export class Game {
       lifeMax: 0.8,
       shape: 'star',
     });
+    this.fx.floater(p.x, p.y - 64, '+25 HP · +250', '#8fe07a', 23, true);
     this.sfx('artifact');
-    this.pushLog(`Артефакт получен: ${art.name}`);
-    this.emit('artifact', { artifact: art, source, count: p.artifacts.length });
-    return true;
-  }
-
-  /** Случайный ещё не собранный артефакт; если все 20 собраны — компенсация. */
-  grantRandomArtifact(source: 'level' | 'miniboss' = 'level'): void {
-    const art = rollArtifact(this.player.artifacts, this.rng);
-    if (art) {
-      this.grantArtifact(art.id, source);
-      return;
-    }
-    const p = this.player;
-    p.hp = Math.min(this.stats.maxHp, p.hp + 25);
-    this.artifactBonus += 250;
-    this.fx.floater(p.x, p.y - 64, '+25 HP', '#8fe07a', 23, true);
     this.emit('artifact', { artifact: null, source: 'overflow', count: p.artifacts.length });
   }
 
-  /** Кладёт на землю выпавший с минибосса артефакт (или целебную искру, если все собраны). */
+  /** Кладёт на землю таинственную реликвию с минибосса; при подборе откроется выбор артефакта. */
   spawnArtifactPickup(x: number, y: number): void {
-    const art = rollArtifact(this.player.artifacts, this.rng);
-    if (!art) {
+    const p = this.player;
+    if (ARTIFACT_LIST.every((a) => p.artifacts.includes(a.id))) {
       this.spawnPickup(x, y, 0, 25);
       this.artifactBonus += 250;
       return;
@@ -1750,14 +1844,14 @@ export class Game {
       x,
       y,
       value: 0,
-      radius: 16,
+      radius: 17,
       vx: Math.cos(a) * speed,
       vy: Math.sin(a) * speed,
       magnet: false,
       anim: this.rng.angle(),
       seed: this.rng.angle(),
       heal: 0,
-      artifactId: art.id,
+      artifactReward: true,
     });
   }
 
@@ -2895,7 +2989,7 @@ export class Game {
       const dx = p.x - pk.x;
       const dy = p.y - pk.y;
       const d = Math.hypot(dx, dy);
-      const magnetRadius = pk.artifactId ? stats.pickupRadius * 1.35 : stats.pickupRadius;
+      const magnetRadius = pk.artifactReward ? stats.pickupRadius * 1.35 : stats.pickupRadius;
       if (d <= magnetRadius) pk.magnet = true;
       if (pk.magnet) {
         const speed = 420 + Math.max(0, 280 - d) * 1.8 + this.time * 0.2;
@@ -2905,10 +2999,11 @@ export class Game {
           pk.y += (dy / d) * step;
         }
       }
-      const collectDist = pk.artifactId ? 38 : 24;
+      const collectDist = pk.artifactReward ? 38 : 24;
       if (Math.hypot(p.x - pk.x, p.y - pk.y) <= collectDist) {
-        if (pk.artifactId) {
-          this.grantArtifact(pk.artifactId, 'miniboss');
+        if (pk.artifactReward) {
+          // Реликвия минибосса открывает выбор из трёх артефактов
+          this.requestArtifactReward('miniboss');
           p.pickupFlash = 0.3;
           continue;
         }
@@ -2970,9 +3065,9 @@ export class Game {
       this.fx.floater(p.x, p.y - 70, `УРОВЕНЬ ${p.level}!`, '#7ef0ff', 28, true);
       this.pushLog(`Уровень ${p.level}`);
     }
-    // Каждые 10 уровней герой получает артефакт
+    // Каждые 10 уровней герой получает выбор артефакта
     for (const _milestone of milestoneLevels) {
-      this.grantRandomArtifact('level');
+      this.requestArtifactReward('level');
     }
     if (p.pendingLevelUps > 0 && this.state === 'running') {
       this.openLevelUp();
@@ -3296,49 +3391,64 @@ export class Game {
   }
 
   private drawPickup(ctx: Ctx, pk: Pickup, t: number): void {
-    if (pk.artifactId) {
-      const art = ARTIFACTS[pk.artifactId];
+    if (pk.artifactReward) {
+      // Таинственная реликвия минибосса: луч, вращающиеся лучи и золотая звезда
       const floatY = Math.sin(t * 3.2 + pk.seed) * 4;
       const pulse = 0.75 + Math.sin(t * 5 + pk.seed) * 0.25;
       ctx.save();
-      // Лучик и тень на земле
       ctx.save();
       ctx.globalAlpha = 0.22 + pulse * 0.12;
-      fillEllipse(ctx, pk.x, pk.y + 8, 20, 8, '#ffd15c');
-      ctx.globalAlpha = 0.2 + pulse * 0.1;
-      ctx.fillStyle = art.color;
+      fillEllipse(ctx, pk.x, pk.y + 8, 22, 8, '#ffd15c');
+      ctx.globalAlpha = 0.18 + pulse * 0.1;
+      ctx.fillStyle = '#ffd15c';
       ctx.beginPath();
-      ctx.moveTo(pk.x - 15, pk.y + 4);
-      ctx.lineTo(pk.x - 5, pk.y - 90);
-      ctx.lineTo(pk.x + 5, pk.y - 90);
-      ctx.lineTo(pk.x + 15, pk.y + 4);
+      ctx.moveTo(pk.x - 16, pk.y + 4);
+      ctx.lineTo(pk.x - 6, pk.y - 96);
+      ctx.lineTo(pk.x + 6, pk.y - 96);
+      ctx.lineTo(pk.x + 16, pk.y + 4);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
       ctx.translate(pk.x, pk.y - 10 + floatY);
-      glow(ctx, 0, 0, 50 + pulse * 10, art.color, 0.65);
-      // Вращающиеся лучи
+      glow(ctx, 0, 0, 58 + pulse * 12, '#ffd15c', 0.72);
+      // Два слоя вращающихся лучей
       ctx.save();
-      ctx.rotate(t * 0.9 + pk.seed);
+      ctx.rotate(t * 0.8 + pk.seed);
       ctx.strokeStyle = '#ffe9a6';
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.8;
       ctx.lineCap = 'round';
-      for (let i = 0; i < 6; i++) {
-        ctx.rotate(Math.PI / 3);
+      for (let i = 0; i < 8; i++) {
+        ctx.rotate(Math.PI / 4);
         ctx.beginPath();
-        ctx.moveTo(0, -28);
-        ctx.lineTo(0, -38 - pulse * 4);
+        ctx.moveTo(0, -29);
+        ctx.lineTo(0, -41 - pulse * 5);
         ctx.stroke();
       }
       ctx.restore();
-      fillCircle(ctx, 0, 0, 22, '#fff4d6', COLORS.ink, 4);
-      fillCircle(ctx, 0, 0, 17, art.color);
-      drawStar(ctx, -17, -16, 5.5, '#fff4d6', COLORS.ink, 2, t * 2);
-      drawStar(ctx, 19, 13, 4, '#ffe27a', COLORS.ink, 1.8, -t * 2);
-      ctx.font = '19px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(art.icon, 0, 1);
+      ctx.save();
+      ctx.rotate(-t * 0.5 + pk.seed);
+      ctx.strokeStyle = '#ff9ccb';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i++) {
+        ctx.rotate(Math.PI / 2);
+        ctx.beginPath();
+        ctx.moveTo(0, -22);
+        ctx.lineTo(0, -31);
+        ctx.stroke();
+      }
+      ctx.restore();
+      // Медальон-реликвия
+      fillCircle(ctx, 0, 0, 26, '#fff4d6', COLORS.ink, 4.6);
+      fillCircle(ctx, 0, 0, 21, '#ffd15c', COLORS.ink, 3);
+      fillCircle(ctx, 0, 0, 16.5, '#3a2a66');
+      drawStar(ctx, 0, 0, 12, '#ffe27a', COLORS.ink, 2.8, t * 1.3);
+      fillCircle(ctx, 0, 0, 4, '#ffffff');
+      // Орбитальные искры
+      for (let i = 0; i < 3; i++) {
+        const a = t * 1.8 + (i * Math.PI * 2) / 3 + pk.seed;
+        drawStar(ctx, Math.cos(a) * 34, Math.sin(a) * 20 - 4, 4.5, i % 2 === 0 ? '#fff4d6' : '#ff9ccb', COLORS.ink, 1.8, t);
+      }
+      outlinedText(ctx, 'РЕЛИКВИЯ', 0, -52, '#fff4d6', COLORS.ink, 3.2, '900 11px Nunito, sans-serif');
       ctx.restore();
       return;
     }

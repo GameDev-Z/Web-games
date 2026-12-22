@@ -1,10 +1,21 @@
 import { HERO_LIST, HEROES } from '../game/heroes';
 import { ATTR_DEFS, ATTR_LIST, describeNextThreshold } from '../game/upgrades';
 import { HERO_ABILITY_MAP, getHeroAbilities } from '../game/heroAbilities';
-import { ARTIFACT_LIST, getArtifact } from '../game/artifacts';
+import { ARTIFACT_LIST, ARTIFACT_RARITY_LABEL, getArtifact } from '../game/artifacts';
 import { BOSS_DEF, ENEMY_DEF_LIST, MINIBOSS_LIST } from '../game/enemies';
 import { ELEMENTS, ELEMENT_IDS, STORY_WAVE_COUNT } from '../game/constants';
-import type { AbilityId, ArtifactId, AttrId, EnemyDef, HeroDef, HeroId, ModeId, RunStats } from '../game/types';
+import type {
+  AbilityId,
+  ArtifactChoicePayload,
+  ArtifactDef,
+  ArtifactId,
+  AttrId,
+  EnemyDef,
+  HeroDef,
+  HeroId,
+  ModeId,
+  RunStats,
+} from '../game/types';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Иконки (inline SVG, наследуют цвет текста)
@@ -568,6 +579,79 @@ export interface PauseParams {
   waveLabel: string;
   musicEnabled: boolean;
   soundEnabled: boolean;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Выбор артефакта из трёх величественных карточек
+// ─────────────────────────────────────────────────────────────────────────────
+
+function artifactChoiceSparks(count = 18): string {
+  const sparks: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const x = (i * 37 + 11) % 100;
+    const y = (i * 53 + 7) % 100;
+    const size = 2 + ((i * 7) % 4);
+    const dur = 4.2 + ((i * 5) % 6) * 0.8;
+    const delay = -(((i * 13) % 42) / 10);
+    sparks.push(`<i style="--x:${x}%;--y:${y}%;--s:${size}px;--d:${dur.toFixed(1)}s;--dl:${delay.toFixed(1)}s"></i>`);
+  }
+  return sparks.join('');
+}
+
+function artifactChoiceCard(art: ArtifactDef, index: number): string {
+  const rarity = ARTIFACT_RARITY_LABEL[art.rarity];
+  return `
+    <button class="artifact-choice-card rarity--${art.rarity}" style="--art-color:${art.color};--card-index:${index};--card-delay:${index * 110}ms" data-action="pick-artifact" data-artifact="${art.id}" aria-label="${art.name}: ${art.description}">
+      <span class="artifact-choice-frame" aria-hidden="true"></span>
+      <span class="artifact-choice-key">${index + 1}</span>
+      <span class="artifact-choice-sparks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="artifact-choice-halo" aria-hidden="true"></span>
+      <span class="artifact-choice-topline">
+        <span class="artifact-choice-rarity">${rarity}</span>
+        <span class="artifact-choice-category">${art.category}</span>
+      </span>
+      <span class="artifact-choice-medallion" aria-hidden="true">
+        <span class="artifact-choice-ring"></span>
+        <span class="artifact-choice-orb"><i>${art.icon}</i></span>
+      </span>
+      <strong class="artifact-choice-name">${art.name}</strong>
+      <span class="artifact-choice-divider" aria-hidden="true"><i></i><b>✦</b><i></i></span>
+      <span class="artifact-choice-effect"><em>Эффект</em>${art.description}</span>
+      <span class="artifact-choice-flavor">${art.flavor}</span>
+      <span class="artifact-choice-pick"><i aria-hidden="true">✦</i> Принять дар <i aria-hidden="true">✦</i></span>
+    </button>`;
+}
+
+export function artifactChoiceTemplate(p: ArtifactChoicePayload): string {
+  const cards = p.choices.map((id, index) => artifactChoiceCard(getArtifact(id), index)).join('');
+  const sourceKicker = p.source === 'miniboss' ? 'Добыча с минибосса' : 'Награда за уровень';
+  const title = p.source === 'miniboss' ? 'Трофей поверженного владыки' : 'Дар за новый уровень';
+  const subtitle =
+    p.source === 'miniboss'
+      ? 'Минибосс пал, и из тьмы поднялась древняя реликвия. Выбери, какой силой она станет.'
+      : 'Твоя сила растёт, и Сумрак отвечает древними дарами. Выбери один из трёх артефактов.';
+  const keys = p.choices
+    .map((_, i) => `<kbd>${i + 1}</kbd>`)
+    .join(' ');
+  return `
+    <div class="modal-backdrop modal-backdrop--artifact" role="presentation">
+      <div class="artifact-ambient" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="modal artifact-modal" role="dialog" aria-modal="true" aria-label="Выбор артефакта">
+        <div class="artifact-rays" aria-hidden="true"></div>
+        <div class="artifact-particles" aria-hidden="true">${artifactChoiceSparks()}</div>
+        <header class="artifact-head">
+          <span class="artifact-badge">${icon('star')} ${sourceKicker} <b>·</b> ${p.count + 1} / ${p.total}</span>
+          <h2>${title}</h2>
+          <p>${subtitle}</p>
+          <div class="artifact-meta">
+            <span class="artifact-meta-chip">Сила артефактов ×${p.power.toFixed(2)}</span>
+            <span class="artifact-meta-chip">Выбери 1 из ${p.choices.length}</span>
+          </div>
+        </header>
+        <div class="artifact-cards artifact-cards--${p.choices.length}">${cards}</div>
+        <div class="artifact-foot">Нажми ${keys} — или кликни по карточке. Выбор окончательный.</div>
+      </div>
+    </div>`;
 }
 
 export function pauseTemplate(p: PauseParams): string {

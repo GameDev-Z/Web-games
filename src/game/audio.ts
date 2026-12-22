@@ -529,6 +529,26 @@ export class AudioEngine {
         this.tone(1568, t + 0.26, 0.34, 'sine', 0.06, out);
         this.noise(t + 0.16, 0.3, 0.025, 7000, 'highpass', out);
         break;
+      case 'artifactOffer':
+        // Торжественное появление даров: низкий гул, восходящее трезвучие и звёздный звон
+        this.tone(130.81, t, 0.55, 'sawtooth', 0.03, out);
+        this.tone(196, t + 0.02, 0.48, 'triangle', 0.045, out);
+        this.tone(261.63, t + 0.09, 0.42, 'triangle', 0.055, out);
+        this.tone(329.63, t + 0.17, 0.44, 'triangle', 0.06, out);
+        this.tone(392, t + 0.25, 0.52, 'triangle', 0.065, out);
+        this.tone(523.25, t + 0.35, 0.66, 'sine', 0.065, out);
+        this.tone(1046.5, t + 0.43, 0.56, 'sine', 0.035, out);
+        this.noise(t + 0.1, 0.72, 0.028, 8000, 'highpass', out);
+        break;
+      case 'artifactPick':
+        // Подтверждение выбора: яркое мажорное арпеджио с искристым хвостом
+        this.tone(523.25, t, 0.14, 'triangle', 0.07, out);
+        this.tone(659.25, t + 0.07, 0.16, 'triangle', 0.075, out);
+        this.tone(783.99, t + 0.14, 0.2, 'triangle', 0.08, out);
+        this.tone(1046.5, t + 0.22, 0.36, 'sine', 0.07, out);
+        this.tone(1567.98, t + 0.3, 0.42, 'sine', 0.044, out);
+        this.noise(t + 0.2, 0.4, 0.032, 7500, 'highpass', out);
+        break;
       case 'meteor':
         if (this.throttled('meteor', 200)) return;
         this.noise(t, 0.45, 0.04, 900, 'bandpass', out);
