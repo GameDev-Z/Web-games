@@ -24,7 +24,7 @@ export const MAX_ATTR_POINTS = 7 * (ATTR_MAX - ATTR_MIN);
 export const WAVE_DURATION = 25;
 export const STORY_WAVE_COUNT = 12;
 export const STORY_BOSS_TIME = WAVE_DURATION * STORY_WAVE_COUNT; // 300 секунд = 5:00
-export const BOSS_BASE_HP = 4000;
+export const BOSS_BASE_HP = 2300;
 export const ENDLESS_BOSS_INTERVAL = 125; // каждые 5 волн
 /** Минибоссы приходят каждые 4 минуты и роняют артефакт */
 export const MINIBOSS_INTERVAL = 240;

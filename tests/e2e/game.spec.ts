@@ -217,7 +217,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(bossInfo.boss).not.toBeNull();
     expect(bossInfo.spawned).toBe(true);
     expect(bossInfo.boss!.name).toBe('Пожиратель Сумрака');
-    expect(bossInfo.boss!.maxHp).toBe(4000);
+    expect(bossInfo.boss!.maxHp).toBe(2300);
     expect(bossInfo.hidden).toBe(false);
     expect(bossInfo.barName).toBe('Пожиратель Сумрака');
     expect(bossInfo.waveName).toContain('Финал');
@@ -327,8 +327,8 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(bossInfo.boss).toBe(true);
     expect(bossInfo.loop).toBe(1);
     expect(bossInfo.barHidden).toBe(false);
-    expect(bossInfo.maxHp).toBeLessThan(4000); // первый босс бесконечного режима слабее сюжетного
-    expect(bossInfo.maxHp).toBeGreaterThan(1500);
+    expect(bossInfo.maxHp).toBeLessThan(2300); // первый босс бесконечного режима слабее сюжетного
+    expect(bossInfo.maxHp).toBeGreaterThan(900);
 
     // Убиваем босса — забег продолжается, а не завершается победой
     await page.waitForTimeout(1300);
