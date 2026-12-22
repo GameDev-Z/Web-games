@@ -6,7 +6,7 @@ import {
   WAVE_DURATION,
 } from './constants';
 import { ENEMY_DEFS } from './enemies';
-import type { EnemyKind, ModeId } from './types';
+import type { EnemyKind, MiniBossKind, ModeId } from './types';
 
 export interface WaveDef {
   index: number;
@@ -33,7 +33,7 @@ export const STORY_WAVES: WaveDef[] = [
     name: 'Первые тени',
     subtitle: 'Сумрак пробует тебя на вкус',
     pool: [p('slime', 4.5), p('bat', 3.2), p('mushroom', 2.6), p('spider', 2.0)],
-    spawnRate: 1.9,
+    spawnRate: 3.1,
     maxAlive: 50,
   },
   {
@@ -41,7 +41,7 @@ export const STORY_WAVES: WaveDef[] = [
     name: 'Костяной дозор',
     subtitle: 'Кости уже вышли на тропу',
     pool: [p('slime', 3.2), p('bat', 2.8), p('mushroom', 2.2), p('spider', 2.0), p('skeleton', 3.0)],
-    spawnRate: 2.3,
+    spawnRate: 3.8,
     maxAlive: 58,
   },
   {
@@ -49,7 +49,7 @@ export const STORY_WAVES: WaveDef[] = [
     name: 'Туманные гости',
     subtitle: 'Не всё то, что видно, можно ранить',
     pool: [p('slime', 2.6), p('bat', 2.4), p('mushroom', 2.0), p('spider', 1.9), p('skeleton', 2.4), p('ghost', 3.0)],
-    spawnRate: 2.7,
+    spawnRate: 4.5,
     maxAlive: 64,
   },
   {
@@ -57,7 +57,7 @@ export const STORY_WAVES: WaveDef[] = [
     name: 'Искры преисподней',
     subtitle: 'Жарко? Это только начало',
     pool: [p('slime', 2.2), p('bat', 2.4), p('mushroom', 1.8), p('spider', 1.8), p('skeleton', 2.0), p('ghost', 2.0), p('imp', 3.0)],
-    spawnRate: 3.0,
+    spawnRate: 5,
     maxAlive: 70,
   },
   {
@@ -65,7 +65,7 @@ export const STORY_WAVES: WaveDef[] = [
     name: 'Сорвавшиеся с цепи',
     subtitle: 'Не стой на линии рывка',
     pool: [p('slime', 2.0), p('bat', 2.2), p('mushroom', 1.7), p('spider', 1.8), p('skeleton', 1.8), p('ghost', 1.8), p('imp', 2.2), p('hound', 3.0)],
-    spawnRate: 3.3,
+    spawnRate: 5.4,
     maxAlive: 76,
   },
   {
@@ -83,7 +83,7 @@ export const STORY_WAVES: WaveDef[] = [
       p('hound', 2.2),
       p('bomber', 3.0),
     ],
-    spawnRate: 3.5,
+    spawnRate: 5.8,
     maxAlive: 82,
   },
   {
@@ -102,7 +102,7 @@ export const STORY_WAVES: WaveDef[] = [
       p('bomber', 2.0),
       p('golem', 2.8),
     ],
-    spawnRate: 3.8,
+    spawnRate: 6.3,
     maxAlive: 88,
   },
   {
@@ -122,7 +122,7 @@ export const STORY_WAVES: WaveDef[] = [
       p('golem', 2.0),
       p('crow', 2.8),
     ],
-    spawnRate: 4.0,
+    spawnRate: 6.6,
     maxAlive: 94,
   },
   {
@@ -143,7 +143,7 @@ export const STORY_WAVES: WaveDef[] = [
       p('crow', 2.0),
       p('pumpkin', 2.8),
     ],
-    spawnRate: 4.2,
+    spawnRate: 6.9,
     maxAlive: 100,
   },
   {
@@ -165,7 +165,7 @@ export const STORY_WAVES: WaveDef[] = [
       p('pumpkin', 2.0),
       p('frost', 2.8),
     ],
-    spawnRate: 4.4,
+    spawnRate: 7.3,
     maxAlive: 106,
   },
   {
@@ -188,7 +188,7 @@ export const STORY_WAVES: WaveDef[] = [
       p('frost', 2.0),
       p('leech', 2.8),
     ],
-    spawnRate: 4.6,
+    spawnRate: 7.6,
     maxAlive: 112,
   },
   {
@@ -212,7 +212,7 @@ export const STORY_WAVES: WaveDef[] = [
       p('leech', 1.8),
       p('wisp', 2.8),
     ],
-    spawnRate: 4.9,
+    spawnRate: 8.1,
     maxAlive: 118,
   },
 ];
@@ -255,7 +255,7 @@ export function getEndlessWave(waveIndex: number): WaveDef {
     name: STORY_WAVES[n % STORY_WAVES.length].name,
     subtitle: `Бесконечная ночь · волна ${n + 1}`,
     pool: unlocked.map((kind) => ({ kind, weight: ENDLESS_WEIGHTS[kind] })),
-    spawnRate: 2.3 + Math.min(10.5, 0.55 * n),
+    spawnRate: 3.5 + Math.min(15.5, 0.82 * n),
     maxAlive: Math.min(165, 54 + Math.round(6.5 * n)),
   };
 }
@@ -310,6 +310,65 @@ export function minibossScaling(mode: ModeId, waveIndex: number, count = 1): { h
 }
 
 /** Время до финального босса в сюжетном режиме. */
+export const MINIBOSS_ROTATION: readonly MiniBossKind[] = ['slime_king', 'bone_baron', 'frost_queen'];
+
+/**
+ * Порядок минибоссов для конкретного сида забега: в сюжете успевает прийти
+ * только один минибосс (на 4:00), поэтому случайное стартовое смещение
+ * позволяет разным забегам показать разных минибоссов, а в бесконечном
+ * режиме все трое чередуются по кругу.
+ */
+export function minibossOrderForSeed(seed: number): MiniBossKind[] {
+  const offset = Math.abs(Math.floor(seed)) % MINIBOSS_ROTATION.length;
+  return MINIBOSS_ROTATION.map((_, i) => MINIBOSS_ROTATION[(i + offset) % MINIBOSS_ROTATION.length]);
+}
+
+export interface WaveSpawnBudget {
+  energy: number;
+  pending: EnemyKind | null;
+}
+
+/** Взвешенный выбор вида врага из всего пула волны (без фильтра по стоимости). */
+export function pickWeightedEnemy(pool: WaveDef['pool'], rng: { next(): number }): EnemyKind {
+  let total = 0;
+  for (const entry of pool) total += Math.max(0, entry.weight);
+  if (total <= 0) return pool[0].kind;
+  let roll = rng.next() * total;
+  for (const entry of pool) {
+    roll -= Math.max(0, entry.weight);
+    if (roll <= 0) return entry.kind;
+  }
+  return pool[pool.length - 1].kind;
+}
+
+/**
+ * Копит энергию спавна и тратит её на выбранный по весам вид врага.
+ * Важно: вид выбирается из ВСЕГО пула, а не только из уже доступных по цене,
+ * иначе дешёвые слизни/мыши навсегда съедают энергию и дорогие враги не появляются.
+ */
+export function stepWaveSpawnBudget(
+  budget: WaveSpawnBudget,
+  wave: Pick<WaveDef, 'pool' | 'spawnRate'>,
+  dt: number,
+  rateMult: number,
+  rng: { next(): number },
+  maxSpawns = 12,
+): EnemyKind[] {
+  budget.energy = Math.min(30, budget.energy + wave.spawnRate * rateMult * dt);
+  const spawned: EnemyKind[] = [];
+  while (spawned.length < maxSpawns) {
+    if (!budget.pending) {
+      budget.pending = pickWeightedEnemy(wave.pool, rng);
+    }
+    const cost = ENEMY_DEFS[budget.pending].cost;
+    if (budget.energy + 1e-9 < cost) break;
+    budget.energy = Math.max(0, budget.energy - cost);
+    spawned.push(budget.pending);
+    budget.pending = null;
+  }
+  return spawned;
+}
+
 export function storyTimeLeft(time: number): number {
   return Math.max(0, STORY_BOSS_TIME - time);
 }

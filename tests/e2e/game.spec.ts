@@ -604,8 +604,13 @@ test.describe('СУМРАК — ключевые сценарии', () => {
         boss: g.boss,
       };
     });
-    expect(spawned.kind).toBe('slime_king');
-    expect(spawned.name).toBe('Король слизней');
+    const minibossNames: Record<string, string> = {
+      slime_king: 'Король слизней',
+      bone_baron: 'Костяной барон',
+      frost_queen: 'Ледяная королева',
+    };
+    expect(Object.keys(minibossNames)).toContain(spawned.kind);
+    expect(spawned.name).toBe(minibossNames[spawned.kind as string]);
     expect(spawned.phase).toBe('Минибосс');
     expect(spawned.hidden).toBe(false);
     expect(spawned.isMinibossBar).toBe(true);
@@ -613,7 +618,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(spawned.count).toBe(1);
     expect(spawned.boss).toBeNull();
     await expect(page.locator('.toast--boss')).toContainText('МИНИБОСС');
-    await expect(page.locator('.toast--boss')).toContainText('Король слизней');
+    await expect(page.locator('.toast--boss')).toContainText(minibossNames[spawned.kind as string]);
 
     // Минибосс выходит из интро и начинает действовать
     await page.waitForTimeout(2200);
