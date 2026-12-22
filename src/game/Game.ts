@@ -807,7 +807,7 @@ export class Game {
       }
       case 'shard': {
         const count = 3 + stats.extraProjectiles;
-        const spread = 0.19;
+        const spread = 0.13;
         const slowFactor = clamp(0.7 - stats.slowPower, 0.35, 0.9);
         for (let i = 0; i < count; i++) {
           const angle = targetAngle + (i - (count - 1) / 2) * spread;
@@ -827,7 +827,7 @@ export class Game {
             slowDuration: 1.3,
             splashOnHit: stats.splash !== null,
             color: '#9fe9ff',
-            life: 0.95,
+            life: 1.08,
             fromHero: true,
             source: 'weapon',
             element: hero.element,

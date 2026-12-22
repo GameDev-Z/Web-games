@@ -1188,6 +1188,8 @@ kbd {
 .artifact-ic { flex: 0 0 38px; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; border: 2px solid var(--art-color); background: rgba(8, 8, 26, 0.55); font-size: 20px; line-height: 1; }
 .artifact-card strong { display: block; margin-bottom: 2px; font-size: 13.5px; font-weight: 900; color: var(--art-color); line-height: 1.25; }
 .artifact-card p { margin: 0; font-size: 12px; line-height: 1.42; font-weight: 600; color: rgba(255, 244, 214, 0.72); }
+.artifact-card-top { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.artifact-card-top .artifact-choice-rarity, .artifact-card-top .artifact-choice-category { font-size: 8.5px; padding: 2px 6px; }
 
 .result-artifacts { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
 .result-artifact { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 3px; border-radius: 999px; border: 1.5px solid var(--art-color); background: rgba(9, 9, 30, 0.5); color: rgba(255, 244, 214, 0.86); font-size: 10.5px; font-weight: 800; line-height: 1.2; }
