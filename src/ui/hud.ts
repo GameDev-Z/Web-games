@@ -243,12 +243,19 @@ export class HudController {
     }
 
     // Рывок
-    const dashSig = `${p.dashCharges}|${p.maxDashCharges}|${p.dashCharges < p.maxDashCharges ? Math.ceil(p.dashRecharge * 10) : 0}`;
+    const stunnedLeft = p.stunUntil > g.time ? p.stunUntil - g.time : 0;
+    const dashSig = `${p.dashCharges}|${p.maxDashCharges}|${p.dashCharges < p.maxDashCharges ? Math.ceil(p.dashRecharge * 10) : 0}|${Math.ceil(stunnedLeft * 10)}`;
     if (dashSig !== this.lastDashSig) {
       this.lastDashSig = dashSig;
       const wrap = this.els['dash-wrap'];
-      wrap.classList.toggle('is-empty', p.dashCharges <= 0);
-      this.els['dash-text'].textContent = p.dashCharges > 0 ? 'Рывок готов' : `Рывок через ${Math.max(0, p.dashRecharge).toFixed(1)} с`;
+      wrap.classList.toggle('is-stunned', stunnedLeft > 0);
+      wrap.classList.toggle('is-empty', p.dashCharges <= 0 && stunnedLeft <= 0);
+      this.els['dash-text'].textContent =
+        stunnedLeft > 0
+          ? `Оцепенение ${stunnedLeft.toFixed(1)} с`
+          : p.dashCharges > 0
+            ? 'Рывок готов'
+            : `Рывок через ${Math.max(0, p.dashRecharge).toFixed(1)} с`;
       this.els['dash-pips'].innerHTML = Array.from({ length: p.maxDashCharges }, (_, i) => `<i class="${i < p.dashCharges ? 'is-on' : ''}"></i>`).join('');
     }
   }

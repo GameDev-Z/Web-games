@@ -476,6 +476,21 @@ export interface Projectile {
   element: ElementId;
 }
 
+/** Неподвижная куча костей, оставшаяся от скелета. Растоптать или собраться обратно. */
+export interface BonePile {
+  id: number;
+  x: number;
+  y: number;
+  timer: number;
+  maxTimer: number;
+  xp: number;
+  hpMult: number;
+  damageMult: number;
+  seed: number;
+  /** Был ли скелет отравлен (для артефакта «Ядовитый клык») */
+  wasPoisoned: boolean;
+}
+
 export interface Pickup {
   id: number;
   x: number;

@@ -870,6 +870,8 @@ kbd {
 .dash-pips i.is-on { background: var(--mint); box-shadow: 0 0 6px rgba(95, 227, 192, 0.55); }
 .dash-pill.is-empty { opacity: 0.86; }
 .dash-pill.is-empty .dash-glyph { background: rgba(255, 255, 255, 0.18); color: rgba(255, 244, 214, 0.6); box-shadow: none; }
+.dash-pill.is-stunned { border-color: #eaf6ff; color: #eaf6ff; box-shadow: 0 4px 0 rgba(7, 8, 26, 0.55), 0 0 18px rgba(234, 246, 255, 0.35); }
+.dash-pill.is-stunned .dash-glyph { background: #eaf6ff; color: #1b2542; }
 .hud-hint { display: flex; align-items: center; gap: 5px; padding: 7px 12px; border-radius: 14px; font-size: 10.5px; font-weight: 700; color: rgba(255, 244, 214, 0.55); white-space: nowrap; }
 .hud-hint span { opacity: 0.4; }
 .hud-hint kbd { min-width: 0; height: 20px; padding: 0 6px; font-size: 9.5px; border-radius: 5px; border-bottom-width: 2px; }
