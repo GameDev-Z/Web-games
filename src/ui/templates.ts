@@ -2,7 +2,7 @@ import { HERO_LIST, HEROES } from '../game/heroes';
 import { ATTR_DEFS, ATTR_LIST, describeNextThreshold } from '../game/upgrades';
 import { HERO_ABILITY_MAP, getHeroAbilities } from '../game/heroAbilities';
 import { ARTIFACT_LIST, getArtifact } from '../game/artifacts';
-import { BOSS_DEF, ENEMY_DEF_LIST } from '../game/enemies';
+import { BOSS_DEF, ENEMY_DEF_LIST, MINIBOSS_LIST } from '../game/enemies';
 import { ELEMENTS, ELEMENT_IDS, STORY_WAVE_COUNT } from '../game/constants';
 import type { AbilityId, ArtifactId, AttrId, EnemyDef, HeroDef, HeroId, ModeId, RunStats } from '../game/types';
 
@@ -301,16 +301,23 @@ export function bestiaryTemplate(musicEnabled: boolean, soundEnabled: boolean): 
           <p class="eyebrow">Полевой дневник охотника</p>
           <h2>Бестиарий</h2>
         </div>
-        <p class="page-lead">15 тварей, которые выйдут на охоту до рассвета, и один Пожиратель Сумрака. Изучи их повадки — и ночь не застанет врасплох.</p>
+        <p class="page-lead">15 тварей, три минибосса, которые приходят каждые 4 минуты, и один Пожиратель Сумрака. Изучи их повадки — и ночь не застанет врасплох.</p>
       </header>
       <div class="bestiary-summary">
         <div class="summary-chip"><strong>15</strong><span>тварей</span></div>
+        <div class="summary-chip"><strong>3</strong><span>минибосса</span></div>
         <div class="summary-chip"><strong>1</strong><span>босс</span></div>
         <div class="summary-chip"><strong>${STORY_WAVE_COUNT}</strong><span>волн в сюжете</span></div>
         <div class="summary-monsters" aria-hidden="true">${ENEMY_DEF_LIST.map((e) => `<span style="background:${e.color}"></span>`).join('')}</div>
       </div>
       <div class="bestiary-grid">
         ${ENEMY_DEF_LIST.map((def) => enemyCardTemplate(def)).join('')}
+      </div>
+      <div class="miniboss-section">
+        <h3 class="bestiary-section-title">${icon('skull')} Минибоссы <span>каждые 4 минуты · роняют артефакт</span></h3>
+        <div class="miniboss-grid">
+          ${MINIBOSS_LIST.map((def) => enemyCardTemplate(def, false, true)).join('')}
+        </div>
       </div>
       <div class="bestiary-boss-wrap">
         ${enemyCardTemplate(BOSS_DEF, true)}
@@ -343,7 +350,7 @@ function enemyElementsHtml(def: EnemyDef): string {
   </div>`;
 }
 
-function enemyCardTemplate(def: EnemyDef, boss = false): string {
+function enemyCardTemplate(def: EnemyDef, boss = false, miniboss = false): string {
   if (boss) {
     return `
       <article class="enemy-card enemy-card--boss" style="--enemy-color:${def.color}">
@@ -366,11 +373,11 @@ function enemyCardTemplate(def: EnemyDef, boss = false): string {
       </article>`;
   }
   return `
-    <article class="enemy-card" style="--enemy-color:${def.color}">
+    <article class="enemy-card ${miniboss ? 'enemy-card--miniboss' : ''}" style="--enemy-color:${def.color}">
       <div class="enemy-card-top">
         <div class="enemy-portrait"><canvas data-enemy-portrait="${def.kind}" aria-hidden="true"></canvas></div>
         <div class="enemy-heading">
-          <span class="enemy-wave">с волны ${def.unlockWave}</span>
+          <span class="enemy-wave">${miniboss ? 'минибосс · каждые 4 минуты' : `с волны ${def.unlockWave}`}</span>
           <h3>${def.name}</h3>
           <p class="enemy-title">${def.title}</p>
           <div class="enemy-threat">${threatPips(def.threat, def.color)}</div>
@@ -379,7 +386,7 @@ function enemyCardTemplate(def: EnemyDef, boss = false): string {
       ${enemyElementsHtml(def)}
       <div class="enemy-feature"><span>Особенность</span><p>${def.feature}</p></div>
       <p class="enemy-desc">${def.description}</p>
-      <div class="enemy-card-foot"><span>${icon('skull')} ${def.hp} HP</span><span>${icon('spark')} ${def.xp} опыта</span></div>
+      <div class="enemy-card-foot"><span>${icon('skull')} ${def.hp} HP</span><span>${miniboss ? `${icon('trophy')} артефакт` : `${icon('spark')} ${def.xp} опыта`}</span></div>
     </article>`;
 }
 
@@ -419,7 +426,7 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
             <li><strong>Собирай искры опыта</strong> из поверженных врагов — они летят к тебе сами, если подойти ближе.</li>
             <li><strong>Повышай уровень</strong> и выбирай одно из трёх очков среди семи атрибутов: Силы, Ловкости, Живучести, Магии, Стихии, Стойкости или Удачи.</li>
             <li><strong>Открывай способности героя</strong> на 3, 6 и 10 очках Силы, Ловкости, Живучести и Магии — у каждого героя свои 12 способностей. Стихия, Стойкость и Удача дают только пассивные бонусы.</li>
-            <li><strong>Собирай артефакты:</strong> каждые 10 уровней (10, 20, 30, 40) герой получает один из 20 уникальных артефактов. Повторные не выпадают.</li>
+            <li><strong>Собирай артефакты:</strong> каждые 10 уровней (10, 20, 30, 40) герой получает один из 20 уникальных артефактов. Каждые 4 минуты приходит минибосс и тоже роняет артефакт — подбери его с земли.</li>
             <li><strong>Следи за стихиями:</strong> у врагов есть слабости и сопротивления. Огонь поджигает, лёд замедляет, гроза шокирует, яд отравляет.</li>
             <li><strong>Сюжет:</strong> 12 волн за 5 минут, затем бой с Пожирателем Сумрака. Победа завершает забег рассветом.</li>
             <li><strong>Бесконечный режим:</strong> волны растут без предела, а босс возвращается каждые 5 волн и становится сильнее.</li>
@@ -477,7 +484,7 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
         }).join('')}
       </div>
       <h3 class="howto-subtitle">20 артефактов</h3>
-      <p class="howto-lead-small">Каждые 10 уровней герой получает случайный артефакт. Повторные не выпадают; когда собраны все 20, награда превращается в +25 HP и +250 очков. Сила артефактов растёт от Удачи, а «Счастливая монетка» усиливает все остальные.</p>
+      <p class="howto-lead-small">Каждые 10 уровней герой получает случайный артефакт, а каждые 4 минуты минибосс роняет ещё один на землю. Повторные не выпадают; когда собраны все 20, награда превращается в +25 HP и +250 очков. Сила артефактов растёт от Удачи, а «Счастливая монетка» усиливает все остальные.</p>
       <div class="artifact-gallery">
         ${ARTIFACT_LIST.map(
           (a) => `<article class="artifact-card" style="--art-color:${a.color}">

@@ -4,15 +4,18 @@ import {
   BOSS_DEF,
   ENEMY_DEFS,
   ENEMY_DEF_LIST,
+  MINIBOSS_DEFS,
+  MINIBOSS_LIST,
   getEnemyDef,
 } from '../../src/game/enemies';
 import { ENEMY_KINDS, STORY_WAVE_COUNT } from '../../src/game/constants';
 import type { EnemyKind } from '../../src/game/types';
 
 describe('hostile bestiary', () => {
-  it('contains exactly 15 regular mobs and a boss', () => {
+  it('contains exactly 15 regular mobs, 3 minibosses and a boss', () => {
     expect(ENEMY_DEF_LIST).toHaveLength(15);
-    expect(ALL_ENEMY_DEFS).toHaveLength(16);
+    expect(MINIBOSS_LIST).toHaveLength(3);
+    expect(ALL_ENEMY_DEFS).toHaveLength(19);
     expect(new Set(ENEMY_DEF_LIST.map((e) => e.kind)).size).toBe(15);
     expect(ENEMY_DEF_LIST.map((e) => e.kind).sort()).toEqual([...ENEMY_KINDS].sort());
     expect(BOSS_DEF.isBoss).toBe(true);
@@ -20,17 +23,25 @@ describe('hostile bestiary', () => {
     for (const kind of ENEMY_KINDS) {
       expect(getEnemyDef(kind)).toBe(ENEMY_DEFS[kind as EnemyKind]);
       expect(getEnemyDef(kind).isBoss).toBeFalsy();
+      expect(getEnemyDef(kind).isMiniboss).toBeFalsy();
     }
     expect(getEnemyDef('boss')).toBe(BOSS_DEF);
+    for (const mini of MINIBOSS_LIST) {
+      expect(mini.isMiniboss).toBe(true);
+      expect(mini.isBoss).toBeFalsy();
+      expect(getEnemyDef(mini.kind)).toBe(MINIBOSS_DEFS[mini.kind as keyof typeof MINIBOSS_DEFS]);
+      expect(mini.feature.toLowerCase()).toContain('артефакт');
+    }
+    expect(MINIBOSS_LIST.map((m) => m.kind).sort()).toEqual(['bone_baron', 'frost_queen', 'slime_king']);
   });
 
   it('every mob has distinct name, behavior feature, description and stats', () => {
     const names = new Set(ALL_ENEMY_DEFS.map((e) => e.name));
     const features = new Set(ALL_ENEMY_DEFS.map((e) => e.feature));
     const descriptions = new Set(ALL_ENEMY_DEFS.map((e) => e.description));
-    expect(names.size).toBe(16);
-    expect(features.size).toBe(16);
-    expect(descriptions.size).toBe(16);
+    expect(names.size).toBe(19);
+    expect(features.size).toBe(19);
+    expect(descriptions.size).toBe(19);
     for (const def of ALL_ENEMY_DEFS) {
       expect(def.name.length).toBeGreaterThan(3);
       expect(def.feature.length).toBeGreaterThan(15);

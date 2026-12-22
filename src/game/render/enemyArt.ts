@@ -38,6 +38,23 @@ export function drawEnemyArt(ctx: Ctx, enemy: Enemy, t: number, runTime = 0): vo
 
   if (enemy.isBoss) {
     drawBoss(ctx, enemy, t, runTime);
+  } else if (enemy.isMiniboss) {
+    const s = enemy.radius / 20;
+    const flip = Math.cos(enemy.facing) >= 0 ? 1 : -1;
+    ctx.save();
+    ctx.scale(flip * s, s);
+    if (enemy.kind === 'slime_king') drawSlimeKing(ctx, enemy, t);
+    else if (enemy.kind === 'bone_baron') drawBoneBaron(ctx, enemy, t);
+    else if (enemy.kind === 'frost_queen') drawFrostQueen(ctx, enemy, t);
+    if (enemy.hitFlash > 0) {
+      ctx.globalAlpha = Math.min(0.5, enemy.hitFlash * 2.4);
+      fillCircle(ctx, 0, 0, 44, '#ffffff');
+    }
+    if (runTime < enemy.slowUntil) {
+      ctx.globalAlpha = 0.5;
+      fillEllipse(ctx, 0, 34, 34, 10, '#9fe9ff');
+    }
+    ctx.restore();
   } else {
     const s = enemy.radius / 20;
     const flip = Math.cos(enemy.facing) >= 0 ? 1 : -1;
@@ -1636,6 +1653,456 @@ function drawWisp(ctx: Ctx, enemy: Enemy, t: number): void {
 //  БОСС — Пожиратель Сумрака
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ─────────────────────────────────────────────────────────────────────────────
+//  МИНИБОССЫ — Король слизней, Костяной барон, Ледяная королева
+// ─────────────────────────────────────────────────────────────────────────────
+
+function drawSlimeKing(ctx: Ctx, enemy: Enemy, _t: number): void {
+  const a = enemy.animTime;
+  const squash = Math.sin(a * 4.2 + enemy.seed) * 0.045;
+  const air = Math.abs(Math.sin(a * 4.2 + enemy.seed)) * 5;
+  ctx.save();
+  ctx.translate(0, 3 - air * 0.6);
+  ctx.scale(1 - squash * 0.4, 1 + squash * 0.4);
+
+  // Капли слизи
+  fillEllipse(ctx, -32, 22, 9, 7, '#4fc75f', INK, 4, -0.4);
+  fillEllipse(ctx, 31, 21, 8, 6, '#4fc75f', INK, 4, 0.4);
+
+  // Тело
+  ctx.beginPath();
+  ctx.moveTo(-30, 18);
+  ctx.bezierCurveTo(-37, 0, -28, -25, 0, -29);
+  ctx.bezierCurveTo(28, -25, 37, 0, 30, 18);
+  ctx.bezierCurveTo(22, 34, -22, 34, -30, 18);
+  ctx.closePath();
+  ctx.fillStyle = '#5fd46b';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 5.2;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  // Брюхо и блики
+  fillEllipse(ctx, 0, 17, 21, 11, '#c6f58c');
+  highlight(ctx, -15, -9, 8, 4.5, -0.5, 0.42);
+  highlight(ctx, 17, 2, 4.5, 2.5, 0.3, 0.32);
+  // Королевские пятна
+  fillCircle(ctx, -23, 9, 5.2, '#7c5bd6', INK, 2.6);
+  fillCircle(ctx, 24, 10, 4.5, '#7c5bd6', INK, 2.6);
+  fillCircle(ctx, 19, -13, 3, '#c49bff');
+
+  // Глаза (сердитые, большие)
+  drawEye(ctx, -11, -5, 7.2, 8.3, 0.4, 0.15, true);
+  drawEye(ctx, 11, -5, 7.2, 8.3, 0.4, 0.15, true);
+
+  // Огромная зубастая улыбка
+  ctx.beginPath();
+  ctx.moveTo(-18, 9);
+  ctx.quadraticCurveTo(0, 26, 18, 9);
+  ctx.quadraticCurveTo(0, 14, -18, 9);
+  ctx.closePath();
+  ctx.fillStyle = '#2b2545';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(-18, 9);
+  ctx.quadraticCurveTo(0, 26, 18, 9);
+  ctx.quadraticCurveTo(0, 14, -18, 9);
+  ctx.closePath();
+  ctx.clip();
+  fillEllipse(ctx, -9, 12, 4, 5, '#fff4d6', INK, 2);
+  fillEllipse(ctx, 9, 12, 4, 5, '#fff4d6', INK, 2);
+  fillEllipse(ctx, 0, 23, 4, 4, '#ff8f9f', INK, 2);
+  ctx.restore();
+
+  // Корона
+  ctx.save();
+  ctx.translate(0, -29 + Math.sin(a * 2.2) * 1.2);
+  ctx.rotate(Math.sin(a * 1.7) * 0.05);
+  ctx.beginPath();
+  ctx.moveTo(-19, 5);
+  ctx.lineTo(-24, -16);
+  ctx.lineTo(-10, -6);
+  ctx.lineTo(0, -24);
+  ctx.lineTo(10, -6);
+  ctx.lineTo(24, -16);
+  ctx.lineTo(19, 5);
+  ctx.closePath();
+  ctx.fillStyle = '#ffd15c';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4.8;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  fillRoundRect(ctx, -20, -1, 40, 9, 4, '#f59e3b', INK, 3.8);
+  fillCircle(ctx, 0, 3, 3.6, '#ff5d73', INK, 2);
+  fillCircle(ctx, -12, 3, 2.6, '#8fe9ff', INK, 2);
+  fillCircle(ctx, 12, 3, 2.6, '#8fe9ff', INK, 2);
+  ctx.restore();
+  ctx.restore();
+}
+
+function drawBoneBaron(ctx: Ctx, enemy: Enemy, _t: number): void {
+  const a = enemy.animTime;
+  const bob = Math.sin(a * 2.4 + enemy.seed) * 2;
+  ctx.save();
+  ctx.translate(0, bob);
+
+  // Рваный плащ за спиной
+  ctx.beginPath();
+  ctx.moveTo(-18, -14);
+  ctx.quadraticCurveTo(-42, 0, -36, 36);
+  ctx.lineTo(-26, 28);
+  ctx.lineTo(-22, 38);
+  ctx.lineTo(-10, 30);
+  ctx.lineTo(0, 36);
+  ctx.lineTo(12, 29);
+  ctx.lineTo(24, 36);
+  ctx.lineTo(34, 28);
+  ctx.quadraticCurveTo(42, 2, 18, -14);
+  ctx.closePath();
+  ctx.fillStyle = '#5b2b5f';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 5;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.strokeStyle = '#7b3f7f';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-24, -2);
+  ctx.quadraticCurveTo(-30, 14, -27, 27);
+  ctx.moveTo(24, -2);
+  ctx.quadraticCurveTo(30, 14, 26, 27);
+  ctx.stroke();
+
+  // Ноги-кости
+  for (const [hx, fx] of [
+    [-9, -12],
+    [9, 12],
+  ] as const) {
+    inkLine(ctx, hx, 15, fx, 35, INK, 9.5);
+    inkLine(ctx, hx, 15, fx, 35, '#e8e3d5', 4.8);
+    fillEllipse(ctx, fx + 1, 37, 8, 4.5, '#d8d2c0', INK, 3.2);
+  }
+  // Таз
+  fillRoundRect(ctx, -12, 10, 24, 11, 5, '#e8e3d5', INK, 4.2);
+
+  // Рёбра
+  fillEllipse(ctx, 0, 0, 18, 22, '#e8e3d5', INK, 5);
+  ctx.strokeStyle = '#8f8879';
+  ctx.lineWidth = 2.8;
+  for (const ry of [-10, -2, 6]) {
+    ctx.beginPath();
+    ctx.arc(0, ry, 13, 0.2, Math.PI - 0.2);
+    ctx.stroke();
+  }
+  inkLine(ctx, 0, -16, 0, 17, '#8f8879', 2.8);
+  // Медальон на груди
+  fillCircle(ctx, 0, 4, 6.5, '#ffd15c', INK, 2.8);
+  fillCircle(ctx, 0, 4, 2.6, '#ff5d73');
+
+  // Наплечники
+  for (const side of [-1, 1] as const) {
+    fillRoundRect(ctx, side * 25 - 10, -15, 20, 17, 7, '#6b4bd1', INK, 4.2);
+    fillCircle(ctx, side * 25, -8, 3.4, '#ffd15c', INK, 2);
+    // Шип на плече
+    ctx.beginPath();
+    ctx.moveTo(side * 25 - 5, -14);
+    ctx.lineTo(side * 29, -25);
+    ctx.lineTo(side * 25 + 5, -14);
+    ctx.closePath();
+    ctx.fillStyle = '#e8e3d5';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+
+  // Левая рука (за спиной)
+  inkLine(ctx, -22, -2, -31, 12, INK, 9);
+  inkLine(ctx, -22, -2, -31, 12, '#e8e3d5', 4.5);
+
+  // Череп
+  fillCircle(ctx, 0, -31, 22, '#f0ead8', INK, 5);
+  // Челюсть
+  fillRoundRect(ctx, -12, -18, 24, 12, 5, '#f0ead8', INK, 3.8);
+  inkLine(ctx, -5, -12, -5, -6, INK, 2.2);
+  inkLine(ctx, 0, -12, 0, -6, INK, 2.2);
+  inkLine(ctx, 5, -12, 5, -6, INK, 2.2);
+  // Глазницы с огнём
+  for (const sx of [-1, 1] as const) {
+    fillEllipse(ctx, sx * 8.5, -33, 6.8, 7.8, '#2b2545');
+    fillCircle(ctx, sx * 8.5 + 1, -33, 3, '#ffb347');
+    fillCircle(ctx, sx * 8.5 + 1.6, -33, 1.5, '#ff5d73');
+    fillCircle(ctx, sx * 8.5 - 0.2, -35, 1.1, '#ffffff');
+  }
+  // Нос
+  ctx.beginPath();
+  ctx.moveTo(0, -28);
+  ctx.lineTo(-3.5, -21);
+  ctx.lineTo(3.5, -21);
+  ctx.closePath();
+  ctx.fillStyle = '#2b2545';
+  ctx.fill();
+  // Трещины
+  inkLine(ctx, 13, -45, 9, -40, '#a8a08d', 2.2);
+  inkLine(ctx, 9, -40, 13, -37, '#a8a08d', 2.2);
+
+  // Корона барона
+  ctx.save();
+  ctx.translate(0, -51);
+  ctx.rotate(Math.sin(a * 1.6) * 0.03);
+  ctx.beginPath();
+  ctx.moveTo(-18, 8);
+  ctx.lineTo(-21, -10);
+  ctx.lineTo(-8, -2);
+  ctx.lineTo(0, -18);
+  ctx.lineTo(8, -2);
+  ctx.lineTo(21, -10);
+  ctx.lineTo(18, 8);
+  ctx.closePath();
+  ctx.fillStyle = '#ffd15c';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4.4;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  fillRoundRect(ctx, -18, 4, 36, 8, 4, '#f59e3b', INK, 3.4);
+  fillCircle(ctx, 0, 8, 3.2, '#ff5d73', INK, 2);
+  fillCircle(ctx, -10, 8, 2.2, '#8fe9ff', INK, 1.8);
+  fillCircle(ctx, 10, 8, 2.2, '#8fe9ff', INK, 1.8);
+  ctx.restore();
+
+  // Лук в правой руке
+  ctx.save();
+  ctx.translate(25, -8);
+  ctx.rotate(0.05);
+  const aiming = enemy.miniState?.mode === 'windup' && enemy.miniState?.pending === 'volley';
+  const pull = aiming ? 3 : 0;
+  ctx.beginPath();
+  ctx.moveTo(19, -37);
+  ctx.lineTo(12 - pull, 0);
+  ctx.lineTo(19, 37);
+  ctx.strokeStyle = '#d9d4c9';
+  ctx.lineWidth = 2.8;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, 41, -1.05, 1.05);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 11;
+  ctx.stroke();
+  ctx.strokeStyle = '#c9a36b';
+  ctx.lineWidth = 5.6;
+  ctx.stroke();
+  // Золотые наконечники лука
+  fillCircle(ctx, 21, -35, 4.5, '#ffd15c', INK, 2.4);
+  fillCircle(ctx, 21, 35, 4.5, '#ffd15c', INK, 2.4);
+  // Стрела
+  inkLine(ctx, 10 - pull, 0, 38, 0, INK, 6);
+  inkLine(ctx, 10 - pull, 0, 38, 0, '#e8e3d5', 3.2);
+  drawStar(ctx, 47, 0, 9, '#fff4d6', INK, 2.4, 0);
+  if (aiming) glow(ctx, 42, 0, 26, '#ffd15c', 0.45);
+  ctx.restore();
+  // Правая рука к луку
+  inkLine(ctx, 22, -2, 25, 4, INK, 9);
+  inkLine(ctx, 22, -2, 25, 4, '#e8e3d5', 4.5);
+  fillCircle(ctx, 25, 4, 5, '#e8e3d5', INK, 3);
+  ctx.restore();
+}
+
+function drawFrostQueen(ctx: Ctx, enemy: Enemy, t: number): void {
+  const a = enemy.animTime;
+  const float = Math.sin(a * 2.5 + enemy.seed) * 4;
+  ctx.save();
+  ctx.translate(0, float - 2);
+
+  // Снежинки-спутницы на орбите
+  for (let i = 0; i < 4; i++) {
+    const ang = a * 0.9 + i * (Math.PI / 2) + enemy.seed;
+    const sx = Math.cos(ang) * 44;
+    const sy = -18 + Math.sin(ang) * 34;
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(a * 1.4 + i);
+    ctx.globalAlpha *= 0.85;
+    for (let k = 0; k < 3; k++) {
+      ctx.rotate(Math.PI / 3);
+      inkLine(ctx, -5, 0, 5, 0, INK, 3.6);
+      inkLine(ctx, -5, 0, 5, 0, '#bdf3ff', 1.8);
+    }
+    ctx.restore();
+  }
+
+  // Ледяная вуаль-плащ за спиной
+  ctx.beginPath();
+  ctx.moveTo(-14, -16);
+  ctx.quadraticCurveTo(-40, -6, -36, 22);
+  ctx.lineTo(-30, 16);
+  ctx.lineTo(-28, 30);
+  ctx.quadraticCurveTo(-16, 12, -8, 4);
+  ctx.lineTo(8, 4);
+  ctx.quadraticCurveTo(16, 12, 28, 30);
+  ctx.lineTo(30, 16);
+  ctx.lineTo(36, 22);
+  ctx.quadraticCurveTo(40, -6, 14, -16);
+  ctx.closePath();
+  ctx.fillStyle = '#7fd3f5';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4.8;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-22, -4);
+  ctx.quadraticCurveTo(-28, 8, -26, 20);
+  ctx.moveTo(22, -4);
+  ctx.quadraticCurveTo(28, 8, 26, 20);
+  ctx.strokeStyle = '#c9f5ff';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Платье-айсберг с зубчатым подолом
+  ctx.beginPath();
+  ctx.moveTo(-13, -12);
+  ctx.quadraticCurveTo(-28, 4, -30, 20);
+  ctx.lineTo(-25, 26);
+  ctx.lineTo(-22, 38);
+  ctx.lineTo(-12, 29);
+  ctx.lineTo(-4, 40);
+  ctx.lineTo(4, 29);
+  ctx.lineTo(12, 40);
+  ctx.lineTo(18, 27);
+  ctx.lineTo(25, 35);
+  ctx.lineTo(30, 20);
+  ctx.quadraticCurveTo(28, 4, 13, -12);
+  ctx.closePath();
+  ctx.fillStyle = '#8fe0ff';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 5;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  // Светлая центральная панель платья
+  ctx.beginPath();
+  ctx.moveTo(-7, -10);
+  ctx.quadraticCurveTo(-16, 8, -12, 26);
+  ctx.lineTo(-4, 34);
+  ctx.lineTo(4, 26);
+  ctx.lineTo(12, 26);
+  ctx.quadraticCurveTo(16, 8, 7, -10);
+  ctx.closePath();
+  ctx.fillStyle = '#d7f7ff';
+  ctx.fill();
+  ctx.strokeStyle = '#4fb8e0';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+  // Узор-снежинка на подоле
+  ctx.save();
+  ctx.translate(0, 18);
+  ctx.strokeStyle = '#4fb8e0';
+  ctx.lineWidth = 2.4;
+  for (let i = 0; i < 3; i++) {
+    ctx.rotate(Math.PI / 3);
+    ctx.beginPath();
+    ctx.moveTo(-8, 0);
+    ctx.lineTo(8, 0);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Пояс
+  fillRoundRect(ctx, -14, -3, 28, 7, 3.5, '#e9f9ff', INK, 3.2);
+  fillCircle(ctx, 0, 0.5, 4.2, '#5fe3c0', INK, 2.2);
+
+  // Руки: левая с кристаллом, правая раскрыта
+  inkLine(ctx, -13, -5, -24, 2, INK, 8);
+  inkLine(ctx, -13, -5, -24, 2, '#bfefff', 4);
+  inkLine(ctx, 13, -5, 22, -2, INK, 8);
+  inkLine(ctx, 13, -5, 22, -2, '#bfefff', 4);
+  fillCircle(ctx, 22, -2, 5, '#eefaff', INK, 3);
+  // Кристалл в левой руке
+  ctx.save();
+  ctx.translate(-27, -2);
+  const cast = enemy.miniState?.mode === 'windup';
+  glow(ctx, 0, 0, cast ? 28 : 18, '#9fe9ff', cast ? 0.85 : 0.5);
+  ctx.rotate(t * 1.5);
+  for (let i = 0; i < 3; i++) {
+    ctx.rotate(Math.PI / 3);
+    inkLine(ctx, -9, 0, 9, 0, INK, 4.4);
+    inkLine(ctx, -9, 0, 9, 0, '#d7f7ff', 2.2);
+  }
+  fillCircle(ctx, 0, 0, 4, '#ffffff', INK, 2.4);
+  ctx.restore();
+  fillCircle(ctx, -25, 2, 4.8, '#eefaff', INK, 3);
+
+  // Голова и ледяные локоны
+  fillEllipse(ctx, -18, -26, 8, 21, '#8fe0ff', INK, 4.2, 0.28);
+  fillEllipse(ctx, 18, -26, 8, 21, '#8fe0ff', INK, 4.2, -0.28);
+  fillCircle(ctx, 0, -29, 19.5, '#eefaff', INK, 4.8);
+  highlight(ctx, -8, -40, 6, 3, -0.4, 0.6);
+
+  // Глаза (голубые, с поволокой)
+  for (const sx of [-1, 1] as const) {
+    fillEllipse(ctx, sx * 7.4, -30, 5.2, 6.2, '#ffffff', INK, 3.2);
+    fillEllipse(ctx, sx * 7.4 + 0.9, -30, 3.1, 4.4, '#3fc9ee');
+    fillEllipse(ctx, sx * 7.4 + 1.1, -30, 1.4, 3.8, '#152745');
+    fillCircle(ctx, sx * 7.4 - 0.3, -32.4, 1.3, '#ffffff');
+    // Стрелки
+    inkLine(ctx, sx * 11.6, -34.6, sx * 15.4, -37.2, INK, 2.6);
+    inkLine(ctx, sx * 4.2, -36.8, sx * 6.4, -38.8, INK, 2.2);
+  }
+  inkLine(ctx, -12, -38, -5, -39.5, '#2f5d82', 2.4);
+  inkLine(ctx, 12, -38, 5, -39.5, '#2f5d82', 2.4);
+  // Губы-льдинки
+  ctx.beginPath();
+  ctx.moveTo(-4.5, -20);
+  ctx.quadraticCurveTo(0, -22.4, 4.5, -20);
+  ctx.quadraticCurveTo(0, -15.8, -4.5, -20);
+  ctx.closePath();
+  ctx.fillStyle = '#5fa9e6';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  // Румянец-иней
+  ctx.globalAlpha *= 0.45;
+  fillEllipse(ctx, -13, -23, 3.6, 2.2, '#9fe9ff');
+  fillEllipse(ctx, 13, -23, 3.6, 2.2, '#9fe9ff');
+
+  // Ледяная тиара
+  ctx.save();
+  ctx.translate(0, -40);
+  ctx.rotate(Math.sin(a * 1.5) * 0.025);
+  ctx.beginPath();
+  ctx.moveTo(-16, 1);
+  ctx.lineTo(-20, -20);
+  ctx.lineTo(-9, -8);
+  ctx.lineTo(0, -26);
+  ctx.lineTo(9, -8);
+  ctx.lineTo(20, -20);
+  ctx.lineTo(16, 1);
+  ctx.closePath();
+  ctx.fillStyle = '#d7f7ff';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4.4;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  fillRoundRect(ctx, -16, -2, 32, 7, 3.5, '#8fe0ff', INK, 3.2);
+  fillCircle(ctx, 0, 1, 3.6, '#ffd15c', INK, 2.2);
+  fillCircle(ctx, -9, 1, 2.4, '#ffffff', INK, 1.8);
+  fillCircle(ctx, 9, 1, 2.4, '#ffffff', INK, 1.8);
+  drawStar(ctx, 0, -16, 4.5, '#ffe27a', INK, 1.8, 0);
+  ctx.restore();
+  ctx.restore();
+}
+
 function drawBoss(ctx: Ctx, enemy: Enemy, t: number, runTime: number): void {
   const a = enemy.animTime;
   const phase2 = enemy.boss?.phase === 2;
@@ -1951,7 +2418,7 @@ export function drawEnemyPortrait(
     telegraph: 0,
     seed: 1.3,
     isBoss: kind === 'boss',
-    isMiniboss: false,
+    isMiniboss: kind === 'slime_king' || kind === 'bone_baron' || kind === 'frost_queen',
     hpScale: 1,
     element: def.element,
     resist: def.resist ? { ...def.resist } : {},
@@ -1981,10 +2448,13 @@ export function drawEnemyPortrait(
       pending: null,
     };
   }
-  const baseSize = kind === 'boss' ? 232 : 126;
-  const fill = Math.min((w - 10) / baseSize, (h - 10) / (baseSize * 0.92));
+  const isMiniArt = kind === 'slime_king' || kind === 'bone_baron' || kind === 'frost_queen';
+  const artScale = isMiniArt ? def.radius / 20 : 1;
+  const baseSize = kind === 'boss' ? 232 : isMiniArt ? 134 * artScale : 126;
+  const offsetBase = kind === 'boss' ? 6 : isMiniArt ? 18 * artScale : 18;
+  const fill = Math.min((w - 8) / baseSize, (h - 8) / (baseSize * 0.92));
   ctx.save();
-  ctx.translate(w / 2, h / 2 + (kind === 'boss' ? 6 : 18) * fill);
+  ctx.translate(w / 2, h / 2 + offsetBase * fill);
   ctx.scale(fill, fill);
   // Мягкий подиум-тень
   ctx.save();

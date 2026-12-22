@@ -15,8 +15,29 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('.screen--menu')).toBeVisible();
   // Даём headless-браузеру «прогреться»: сразу после первой отрисовки Chromium
   // на короткое время троттлит requestAnimationFrame, и старт забега в этот
-  // момент растягивает первые кадры симуляции.
-  await page.waitForTimeout(400);
+  // момент растягивает первые кадры симуляции. Ждём два подряд «здоровых»
+  // окна по 200 мс, в каждом из которых успевает пройти не меньше 10 кадров.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let windowStart = performance.now();
+        let frames = 0;
+        const tick = (now: number): void => {
+          frames++;
+          if (now - windowStart >= 200) {
+            if (frames >= 10) resolve();
+            else {
+              frames = 0;
+              windowStart = now;
+              requestAnimationFrame(tick);
+            }
+          } else {
+            requestAnimationFrame(tick);
+          }
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
 });
 
 test.describe('СУМРАК — ключевые сценарии', () => {
@@ -200,7 +221,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(bossInfo.hidden).toBe(false);
     expect(bossInfo.barName).toBe('Пожиратель Сумрака');
     expect(bossInfo.waveName).toContain('Финал');
-    await expect(page.locator('.toast--boss')).toContainText('ПОЛНОЧЬ');
+    await expect(page.locator('.toast--boss').filter({ hasText: 'ПОЛНОЧЬ' })).toBeVisible();
 
     // Босс выходит из интро и атакует; переводим во вторую фазу
     await page.waitForTimeout(2100);
@@ -365,12 +386,23 @@ test.describe('СУМРАК — ключевые сценарии', () => {
   test('бестиарий: 15 мобов и босс; правила; настройки звука сохраняются', async ({ page }) => {
     await page.locator('[data-action="open-bestiary"]').click();
     await expect(page.locator('.screen--bestiary')).toBeVisible();
-    await expect(page.locator('.enemy-card')).toHaveCount(16);
-    await expect(page.locator('.enemy-card:not(.enemy-card--boss)')).toHaveCount(15);
+    // 15 обычных мобов + 3 минибосса + финальный босс = 19 карточек
+    await expect(page.locator('.enemy-card')).toHaveCount(19);
+    await expect(page.locator('.bestiary-grid .enemy-card')).toHaveCount(15);
+    await expect(page.locator('.enemy-card--miniboss')).toHaveCount(3);
+    await expect(page.locator('.miniboss-grid .enemy-card--miniboss')).toHaveCount(3);
+    await expect(page.locator('.miniboss-grid')).toContainText('Король слизней');
+    await expect(page.locator('.miniboss-grid')).toContainText('Костяной барон');
+    await expect(page.locator('.miniboss-grid')).toContainText('Ледяная королева');
+    await expect(page.locator('.miniboss-grid')).toContainText('каждые 4 минуты');
     await expect(page.locator('.enemy-card--boss')).toHaveCount(1);
     await expect(page.locator('.enemy-card--boss')).toContainText('Пожиратель Сумрака');
     await expect(page.locator('.enemy-card--boss')).toContainText('Три атаки');
     await expect(page.locator('.bestiary-grid canvas[data-enemy-portrait]')).toHaveCount(15);
+    await expect(page.locator('.miniboss-grid canvas[data-enemy-portrait]')).toHaveCount(3);
+    // Стихии и сопротивления видны у каждого моба и минибосса
+    await expect(page.locator('.enemy-card .enemy-elements')).toHaveCount(19);
+    await expect(page.locator('.bestiary-grid .enemy-card').first()).toContainText('слабость Огонь');
     const features = await page.locator('.bestiary-grid .enemy-feature p').allTextContents();
     expect(new Set(features).size).toBe(15);
     for (const text of features) expect(text.length).toBeGreaterThan(15);
@@ -544,5 +576,87 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(await page.locator('.result-artifacts .result-artifact').count()).toBeGreaterThanOrEqual(3);
     const result = await page.evaluate(() => ({ artifacts: window.__app.lastResult?.artifacts ?? [] }));
     expect(result.artifacts).toContain('second_heart');
+  });
+
+  test('минибосс приходит на 4:00, роняет артефакт и имеет свою полосу здоровья', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('iskra', 'story'));
+    await page.waitForTimeout(250);
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+      g.debugSetTime(239.7);
+    });
+    await page.waitForTimeout(750);
+
+    const spawned = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        state: g.state,
+        kind: g.miniboss?.kind ?? null,
+        name: document.querySelector('[data-hud="boss-name"]')?.textContent,
+        phase: document.querySelector('[data-hud="boss-phase"]')?.textContent,
+        hidden: (document.querySelector('[data-hud="boss-wrap"]') as HTMLElement).hidden,
+        isMinibossBar: document.querySelector('[data-hud="boss-wrap"]')?.classList.contains('is-miniboss'),
+        next: g.nextMinibossTime,
+        count: g.minibossCount,
+        boss: g.boss,
+      };
+    });
+    expect(spawned.kind).toBe('slime_king');
+    expect(spawned.name).toBe('Король слизней');
+    expect(spawned.phase).toBe('Минибосс');
+    expect(spawned.hidden).toBe(false);
+    expect(spawned.isMinibossBar).toBe(true);
+    expect(spawned.next).toBe(480);
+    expect(spawned.count).toBe(1);
+    expect(spawned.boss).toBeNull();
+    await expect(page.locator('.toast--boss')).toContainText('МИНИБОСС');
+    await expect(page.locator('.toast--boss')).toContainText('Король слизней');
+
+    // Минибосс выходит из интро и начинает действовать
+    await page.waitForTimeout(2200);
+    const active = await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 9999;
+      return { mode: g.miniboss?.miniState?.mode, hp: g.miniboss?.hp ?? 0 };
+    });
+    expect(active.hp).toBeGreaterThan(0);
+    expect(active.mode).not.toBe('intro');
+
+    // Убиваем минибосса: он роняет артефакт, который подбирается с земли
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 9999;
+      if (g.miniboss) {
+        g.miniboss.x = g.player.x + 44;
+        g.miniboss.y = g.player.y + 18;
+        g.damageEnemy(g.miniboss, 999999, g.player.x, g.player.y, { source: 'ability', element: 'fire' });
+      }
+      // Оставляем только артефакт и лечебные искры, чтобы не открывать окно уровня
+      g.pickups = g.pickups.filter((pk) => pk.artifactId || pk.heal > 0);
+    });
+    await expect(page.locator('.toast-layer')).toContainText('МИНИБОСС ПОВЕРЖЕН');
+    await page.waitForTimeout(850);
+    const after = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        miniboss: g.miniboss,
+        artifacts: [...g.player.artifacts],
+        artifactToasts: [...document.querySelectorAll('.toast--artifact')].map((t) => t.textContent ?? ''),
+        hudArtifacts: document.querySelector('[data-hud="artifacts"]')?.textContent,
+        bossBarHidden: (document.querySelector('[data-hud="boss-wrap"]') as HTMLElement).hidden,
+        state: g.state,
+        scoreBefore: g.liveScore,
+      };
+    });
+    expect(after.miniboss).toBeNull();
+    expect(after.artifacts).toHaveLength(1);
+    expect(after.artifactToasts.join(' ')).toContain('добыча с минибосса');
+    expect(after.artifactToasts.join(' ')).toContain('1/20');
+    expect(after.hudArtifacts).toContain('Артефакты 1/20');
+    expect(after.bossBarHidden).toBe(true);
+    expect(after.state).toBe('running');
   });
 });

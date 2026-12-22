@@ -1190,6 +1190,25 @@ kbd {
 .result-artifact { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 3px; border-radius: 999px; border: 1.5px solid var(--art-color); background: rgba(9, 9, 30, 0.5); color: rgba(255, 244, 214, 0.86); font-size: 10.5px; font-weight: 800; line-height: 1.2; }
 .result-artifact i { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--art-color); color: var(--ink); font-style: normal; font-size: 11px; }
 
+/* ── Минибоссы ───────────────────────────────────────────────────────────── */
+
+.miniboss-section { margin-top: 17px; }
+.bestiary-section-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; font-family: var(--font-display); font-weight: 400; font-size: clamp(21px, 2.2vw, 28px); line-height: 1.1; color: var(--cream); text-shadow: 0 3px 0 var(--ink); }
+.bestiary-section-title .ic { width: 22px; height: 22px; color: var(--coral); align-self: center; }
+.bestiary-section-title span { font-family: var(--font-body); font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: rgba(255, 244, 214, 0.55); text-shadow: none; }
+.miniboss-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; align-items: stretch; }
+.enemy-card--miniboss { border-color: rgba(255, 209, 92, 0.4); background: linear-gradient(180deg, rgba(44, 34, 80, 0.94), rgba(21, 20, 52, 0.97)); }
+.enemy-card--miniboss::before { opacity: 0.32; }
+.enemy-card--miniboss .enemy-portrait { flex-basis: 108px; width: 108px; height: 108px; border-color: rgba(255, 209, 92, 0.28); background: radial-gradient(circle at 50% 60%, rgba(255, 209, 92, 0.16), rgba(11, 11, 33, 0.68) 75%); }
+.enemy-card--miniboss .enemy-wave { color: var(--gold); border-color: rgba(255, 209, 92, 0.34); background: rgba(255, 209, 92, 0.1); white-space: normal; }
+.boss-bar.is-miniboss .boss-name { color: #ffe9c2; text-shadow: 0 2px 0 var(--ink), 0 0 14px rgba(255, 209, 92, 0.55); }
+.boss-bar.is-miniboss .boss-fill { background: linear-gradient(90deg, #c47a2c 0%, #ffd15c 45%, #ff8fc7 85%, #c49bff); }
+.boss-bar.is-miniboss .boss-phase { color: #ffe27a; border-color: rgba(255, 209, 92, 0.55); background: rgba(52, 32, 14, 0.86); }
+
+@media (max-width: 900px) {
+  .miniboss-grid { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 1240px) {
   .hud-ability b { display: none; }
   .hud-ability { padding: 2px; border-radius: 7px; }
