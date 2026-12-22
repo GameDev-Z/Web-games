@@ -1,12 +1,12 @@
 ﻿import { describe, expect, it } from 'vitest';
 import {
-  ABILITIES,
-  ABILITY_LIST,
-  ABILITY_THRESHOLDS,
   ATTR_DEFS,
   ATTR_LIST,
+  CORE_ATTR_LIST,
+  PASSIVE_ATTR_LIST,
   allAttrsMaxed,
   availableAttrs,
+  baseAttrs,
   deriveStats,
   describeNextThreshold,
   getNewlyUnlockedAbilities,
@@ -18,26 +18,44 @@ import {
   xpRequired,
   totalXpForLevel,
 } from '../../src/game/upgrades';
+import {
+  HERO_ABILITY_LIST,
+  HERO_ABILITY_MAP,
+  getHeroAbilities,
+  getHeroAbilityAt,
+  getNextHeroAbility,
+  getUnlockedHeroAbilities,
+  heroAbilityCount,
+} from '../../src/game/heroAbilities';
 import { HEROES, HERO_LIST } from '../../src/game/heroes';
-import { HERO_IDS, ATTR_IDS, ATTR_MAX } from '../../src/game/constants';
+import { ATTR_IDS, ATTR_MAX, CORE_ATTR_IDS, HERO_IDS, MAX_ATTR_POINTS, LEVEL_CAP } from '../../src/game/constants';
 import { RNG } from '../../src/game/rng';
-import type { AttrId } from '../../src/game/types';
+import type { AttrId, CoreAttrId, HeroId } from '../../src/game/types';
 
-const attrs = (p: number, a: number, v: number, m: number): Record<AttrId, number> => ({
+const attrs = (p: number, a: number, v: number, ar: number, el = 1, res = 1, lk = 1): Record<AttrId, number> => ({
   power: p,
   agility: a,
   vitality: v,
-  arcana: m,
+  arcana: ar,
+  element: el,
+  resilience: res,
+  luck: lk,
 });
 
 describe('heroes roster', () => {
-  it('has exactly 5 unique playable heroes', () => {
+  it('has exactly 5 unique playable heroes with their own element', () => {
     expect(HERO_LIST).toHaveLength(5);
     expect(HERO_LIST.map((h) => h.id).sort()).toEqual([...HERO_IDS].sort());
     expect(new Set(HERO_LIST.map((h) => h.attackType)).size).toBe(5);
+    for (const hero of HERO_LIST) {
+      expect(['fire', 'frost', 'storm', 'poison']).toContain(hero.element);
+      expect(hero.elementName.length).toBeGreaterThanOrEqual(2);
+      expect(hero.elementColor).toMatch(/^#[0-9a-f]{6}$/i);
+    }
+    expect(new Set(HERO_LIST.map((h) => h.element))).toEqual(new Set(['fire', 'frost', 'storm', 'poison']));
   });
 
-  it('every hero has unique weapon and passive descriptions and valid starting attributes', () => {
+  it('every hero has unique weapon and passive descriptions and 7 valid starting attributes', () => {
     expect(new Set(HERO_LIST.map((h) => h.weaponName)).size).toBe(5);
     expect(new Set(HERO_LIST.map((h) => h.passiveName)).size).toBe(5);
     for (const hero of HERO_LIST) {
@@ -59,97 +77,320 @@ describe('heroes roster', () => {
     expect(HEROES.molfar.startAttrs.arcana).toBe(3);
     expect(HEROES.bum.attackType).toBe('bomb');
     expect(HEROES.klyk.attackType).toBe('slash');
+    expect(HEROES.vyuga.startAttrs.element).toBe(2);
   });
 });
 
-describe('attribute system', () => {
-  it('defines 4 attributes and 12 abilities at thresholds 3, 6 and 10', () => {
-    expect(ATTR_LIST).toHaveLength(4);
-    expect(ABILITY_LIST).toHaveLength(12);
-    expect(new Set(ABILITY_LIST.map((a) => a.id)).size).toBe(12);
-    expect(ABILITY_THRESHOLDS).toEqual([3, 6, 10]);
-    for (const id of ATTR_IDS) {
-      const def = ATTR_DEFS[id];
-      expect(def.thresholds.map((a) => a.threshold)).toEqual([3, 6, 10]);
-      for (const ability of def.thresholds) {
-        expect(ability.attr).toBe(id);
-        expect(ability.description.length).toBeGreaterThan(15);
-        expect(ABILITIES[ability.id]).toBe(ability);
+describe('attribute system: 7 attributes', () => {
+  it('defines 4 core attributes with thresholds 3/6/10 and 3 passive attributes', () => {
+    expect(ATTR_LIST).toHaveLength(7);
+    expect(ATTR_IDS).toHaveLength(7);
+    expect(CORE_ATTR_IDS).toHaveLength(4);
+    expect(CORE_ATTR_LIST.map((a) => a.id)).toEqual([...CORE_ATTR_IDS]);
+    expect(PASSIVE_ATTR_LIST.map((a) => a.id)).toEqual(['element', 'resilience', 'luck']);
+    for (const id of CORE_ATTR_IDS) {
+      expect(ATTR_DEFS[id].thresholds).toEqual([3, 6, 10]);
+      expect(ATTR_DEFS[id].passive).toBeFalsy();
+    }
+    for (const id of ['element', 'resilience', 'luck'] as const) {
+      expect(ATTR_DEFS[id].thresholds).toEqual([]);
+      expect(ATTR_DEFS[id].passive).toBe(true);
+      expect(ATTR_DEFS[id].passiveHint?.length).toBeGreaterThan(30);
+      expect(ATTR_DEFS[id].perPoint.length).toBeGreaterThan(4);
+    }
+    expect(new Set(ATTR_LIST.map((a) => a.name)).size).toBe(7);
+    expect(ATTR_LIST.every((a) => a.perPoint.length > 5 && a.tagline.length > 5)).toBe(true);
+  });
+
+  it('grants level-up choices from 7 attributes, respecting maxed ones', () => {
+    const rng = new RNG(42);
+    for (let i = 0; i < 40; i++) {
+      const choices = rollLevelUpChoices(attrs(5, 5, 5, 5, 3, 2, 4), rng);
+      expect(choices).toHaveLength(3);
+      expect(new Set(choices).size).toBe(3);
+      for (const c of choices) expect(ATTR_MAX).toBe(10);
+    }
+    const nearMax = attrs(10, 10, 10, 10, 10, 10, 4);
+    expect(rollLevelUpChoices(nearMax, rng)).toEqual(['luck']);
+    expect(availableAttrs(nearMax)).toEqual(['luck']);
+    expect(allAttrsMaxed(nearMax)).toBe(false);
+    expect(allAttrsMaxed(attrs(10, 10, 10, 10, 10, 10, 10))).toBe(true);
+    expect(MAX_ATTR_POINTS).toBe(63);
+  });
+});
+
+describe('hero-specific threshold abilities: 60 unique abilities', () => {
+  it('defines 60 abilities: 12 per hero, unique ids and unique names', () => {
+    expect(HERO_ABILITY_LIST).toHaveLength(60);
+    expect(new Set(HERO_ABILITY_LIST.map((a) => a.id)).size).toBe(60);
+    expect(new Set(HERO_ABILITY_LIST.map((a) => a.name)).size).toBe(60);
+    for (const heroId of HERO_IDS) {
+      expect(heroAbilityCount(heroId)).toBe(12);
+      const list = getHeroAbilities(heroId);
+      expect(list).toHaveLength(12);
+      for (const attr of CORE_ATTR_IDS) {
+        expect(list.filter((a) => a.attr === attr).map((a) => a.threshold)).toEqual([3, 6, 10]);
       }
+      expect(list.every((a) => a.hero === heroId)).toBe(true);
+      expect(list.every((a) => a.description.length > 20)).toBe(true);
+    }
+    // Пассивные атрибуты не имеют способностей
+    for (const a of HERO_ABILITY_LIST) {
+      expect(CORE_ATTR_IDS).toContain(a.attr as CoreAttrId);
+      expect(a.threshold).toBeGreaterThanOrEqual(3);
+      expect(getHeroAbilityAt(a.hero, a.attr, a.threshold)).toBe(a);
+      expect(HERO_ABILITY_MAP[a.id]).toBe(a);
     }
   });
 
-  it('unlocks abilities exactly on thresholds', () => {
-    expect(getUnlockedAbilities(attrs(2, 2, 2, 2))).toHaveLength(0);
-    expect(getNewlyUnlockedAbilities('power', 2, 3).map((a) => a.id)).toEqual(['heavy_shot']);
-    expect(getNewlyUnlockedAbilities('power', 3, 4)).toHaveLength(0);
-    expect(getNewlyUnlockedAbilities('power', 2, 6).map((a) => a.id)).toEqual(['heavy_shot', 'double_shot']);
-    expect(getUnlockedAbilities(attrs(10, 10, 10, 10))).toHaveLength(12);
-    expect(getUnlockedAbilityIds(attrs(3, 3, 3, 3))).toEqual([
-      'heavy_shot',
-      'dash_charge',
-      'second_wind',
-      'star_magnet',
-    ]);
-    // Molfar starts with arcana 3 → star magnet is already active
-    expect(getUnlockedAbilityIds(HEROES.molfar.startAttrs)).toEqual(['star_magnet']);
+  it('every hero has different abilities at the same threshold', () => {
+    for (const attr of CORE_ATTR_IDS) {
+      for (const threshold of [3, 6, 10] as const) {
+        const names = HERO_IDS.map((hero) => getHeroAbilityAt(hero, attr, threshold)?.name);
+        expect(new Set(names).size).toBe(5);
+        expect(names.every((n) => typeof n === 'string' && n.length > 3)).toBe(true);
+      }
+    }
+    // Никакого общего «метеорита» у Клыка: его Магия 6/10 — вой и кровавая луна
+    const klykArcana6 = getHeroAbilityAt('klyk', 'arcana', 6);
+    expect(klykArcana6?.name).toBe('Лунный вой');
+    expect(getHeroAbilityAt('molfar', 'arcana', 6)?.name).toBe('Метеор');
+    expect(getHeroAbilityAt('iskra', 'arcana', 6)?.name).toBe('Звездопад');
   });
 
-  it('reports next thresholds and progress', () => {
+  it('unlocks abilities exactly on hero thresholds', () => {
+    expect(getUnlockedAbilities('iskra', baseAttrs())).toHaveLength(0);
+    expect(getNewlyUnlockedAbilities('iskra', 'power', 2, 3).map((a) => a.id)).toEqual(['iskra:power:3']);
+    expect(getNewlyUnlockedAbilities('iskra', 'power', 3, 4)).toHaveLength(0);
+    expect(getNewlyUnlockedAbilities('iskra', 'power', 2, 6).map((a) => a.id)).toEqual(['iskra:power:3', 'iskra:power:6']);
+    expect(getUnlockedAbilities('iskra', attrs(10, 10, 10, 10))).toHaveLength(12);
+    expect(getUnlockedAbilities('klyk', attrs(10, 10, 10, 10))).toHaveLength(12);
+    expect(getUnlockedAbilities('bum', attrs(3, 3, 3, 3)).map((a) => a.name)).toEqual([
+      'Тяжёлая шишка',
+      'Ловкий толстяк',
+      'Медвежья регенерация',
+      'Медовый магнит',
+    ]);
+    expect(getUnlockedAbilityIds('iskra', attrs(3, 3, 3, 3))).toEqual([
+      'iskra:power:3',
+      'iskra:agility:3',
+      'iskra:vitality:3',
+      'iskra:arcana:3',
+    ]);
+    // Мольфар начинает с Магией 3 и сразу имеет свою способность
+    expect(getUnlockedAbilityIds('molfar', HEROES.molfar.startAttrs)).toEqual(['molfar:arcana:3']);
+    expect(getUnlockedHeroAbilities('molfar', HEROES.molfar.startAttrs)[0].name).toBe('Громоотвод-магнит');
+    // Пассивные атрибуты не дают способностей
+    expect(getUnlockedAbilities('iskra', attrs(1, 1, 1, 1, 10, 10, 10))).toHaveLength(0);
+  });
+
+  it('reports thresholds, next abilities and progress per hero', () => {
     expect(getNextThreshold('power', 1)).toBe(3);
     expect(getNextThreshold('power', 3)).toBe(6);
     expect(getNextThreshold('power', 6)).toBe(10);
     expect(getNextThreshold('power', 10)).toBeNull();
-    const next = describeNextThreshold('agility', 5);
+    expect(getNextThreshold('element', 1)).toBeNull();
+    expect(getNextHeroAbility('iskra', 'power', 5)?.ability.name).toBe('Двойная вспышка');
+    expect(getNextHeroAbility('iskra', 'power', 10)).toBeNull();
+    expect(getNextHeroAbility('klyk', 'arcana', 5)?.ability.name).toBe('Лунный вой');
+    const next = describeNextThreshold('bum', 'agility', 5);
     expect(next?.threshold).toBe(6);
-    expect(next?.ability.id).toBe('bladestorm');
+    expect(next?.ability.id).toBe('bum:agility:6');
     expect(next?.reachesNow).toBe(true);
-    expect(describeNextThreshold('agility', 4)?.reachesNow).toBe(false);
-    const statuses = getThresholdStatus('vitality', 6);
-    expect(statuses.map((s) => s.unlocked)).toEqual([true, true, false]);
+    expect(describeNextThreshold('bum', 'element', 5)).toBeNull();
+    expect(getThresholdStatus('vyuga', 'vitality', 6).map((s) => s.unlocked)).toEqual([true, true, false]);
+    expect(getThresholdStatus('vyuga', 'luck', 6)).toEqual([]);
   });
+});
 
-  it('derives stats from attributes and unlocks ability flags at 3/6/10', () => {
+describe('derived stats: attributes, elements and hero kits', () => {
+  it('computes base stats from seven attributes at level 1 values', () => {
     const hero = HEROES.iskra;
-    const low = deriveStats(hero, attrs(1, 1, 1, 1));
-    expect(low.maxHp).toBe(hero.baseHp);
-    expect(low.damageMult).toBeCloseTo(1);
-    expect(low.moveSpeed).toBeCloseTo(hero.moveSpeed);
-    expect(low.attackSpeedMult).toBeCloseTo(1);
-    expect(low.dashCharge).toBe(false);
-    expect(low.starfall).toBe(false);
-
-    const mid = deriveStats(hero, attrs(3, 3, 3, 3));
-    expect(mid.damageMult).toBeCloseTo((1 + 0.14) * 1.1);
-    expect(mid.maxHp).toBe(hero.baseHp + 20);
-    expect(mid.dashCharge).toBe(true);
-    expect(mid.secondWind).toBe(true);
-    expect(mid.starMagnet).toBe(true);
-    expect(mid.pickupRadius).toBeCloseTo(86 * 1.12 * 1.6);
-    expect(mid.regen).toBeCloseTo(0.1 + 0.24 + 1.2);
-
-    const high = deriveStats(hero, attrs(10, 10, 10, 10));
-    expect(high.heavyShot && high.doubleShot && high.shatter).toBe(true);
-    expect(high.bladestorm && high.phantomStep).toBe(true);
-    expect(high.thornArmor && high.phoenix).toBe(true);
-    expect(high.eclipse && high.starfall).toBe(true);
-    expect(high.maxHp).toBe(Math.round((hero.baseHp + 90) * 1.25));
-    expect(high.damageTakenMult).toBeCloseTo(0.85);
-    expect(high.damageMult).toBeCloseTo((1 + 0.63) * 1.1 * 1.25);
+    const s = deriveStats(hero, baseAttrs());
+    expect(s.maxHp).toBe(hero.baseHp);
+    expect(s.damageMult).toBeCloseTo(1);
+    expect(s.moveSpeed).toBeCloseTo(hero.moveSpeed);
+    expect(s.attackSpeedMult).toBeCloseTo(1);
+    expect(s.dashCharges).toBe(1);
+    expect(s.dashCooldownMult).toBe(1);
+    expect(s.elementResist).toBeCloseTo(0);
+    expect(s.critChance).toBeCloseTo(0.18);
+    expect(s.critMult).toBe(2);
+    expect(s.regen).toBeCloseTo(0.1);
+    expect(s.aura).toBeNull();
+    expect(s.periodicStrike).toBeNull();
+    expect(s.periodicNova).toBeNull();
+    // Своя стихия усиливается на 15%, остальные — нет
+    expect(s.elementMult.fire).toBeCloseTo(1.15);
+    expect(s.elementMult.frost).toBeCloseTo(1);
+    expect(s.elementMult.storm).toBeCloseTo(1);
+    expect(s.elementMult.poison).toBeCloseTo(1);
+    expect(s.elementMult.physical).toBe(1);
+    expect(deriveStats(HEROES.klyk, baseAttrs()).lifesteal).toBeCloseTo(0.1);
+    expect(deriveStats(HEROES.bum, baseAttrs()).damageTakenMult).toBeCloseTo(0.82);
   });
 
-  it('applies hero-specific passive modifiers', () => {
-    const a = attrs(1, 1, 1, 1);
-    const bum = deriveStats(HEROES.bum, a);
-    const iskra = deriveStats(HEROES.iskra, a);
-    expect(bum.damageTakenMult).toBeCloseTo(0.82);
-    expect(iskra.damageTakenMult).toBeCloseTo(1);
+  it('applies per-point scaling for power, agility, vitality, arcana and new attributes', () => {
+    const hero = HEROES.iskra;
+    const s = deriveStats(hero, attrs(4, 5, 4, 3, 5, 5, 5));
+    // Сила 4 даёт +21%, а порог Силы 3 у Искры добавляет ещё +10%
+    expect(s.damageMult).toBeCloseTo((1 + 0.07 * 3) * 1.1);
+    expect(s.moveSpeed).toBeCloseTo(hero.moveSpeed * (1 + 0.03 * 4));
+    expect(s.attackSpeedMult).toBeCloseTo(1 + 0.035 * 4);
+    // Живучесть 4: базовый реген + порог Живучести 3 (+1,2 HP/с)
+    expect(s.regen).toBeCloseTo(0.1 + 0.12 * 3 + 1.2);
+    expect(s.areaMult).toBeCloseTo(1 + 0.06 * 2);
+    // Стихия: 1 + 7%·4 = 1.28; огонь героя +0.15
+    expect(s.elementMult.frost).toBeCloseTo(1.28);
+    expect(s.elementMult.fire).toBeCloseTo(1.43);
+    // Стойкость: 2.2%·4 сопротивление стихиям и 1%·4 броня
+    expect(s.elementResist).toBeCloseTo(0.088);
+    expect(s.damageTakenMult).toBeCloseTo(0.96);
+    // Удача: +2.5% крита за очко сверх 1
+    expect(s.critChance).toBeCloseTo(0.18 + 0.1);
+    expect(s.maxHp).toBe(hero.baseHp + 30);
   });
 
-  it('XP curve is steeper, grows monotonically and requires 12 XP for level 2', () => {
+  it('applies common agility and vitality thresholds for every hero', () => {
+    for (const hero of HERO_LIST) {
+      const a3 = deriveStats(hero, attrs(1, 3, 1, 1));
+      expect(a3.dashCharges).toBe(2);
+      expect(a3.dashCooldownMult).toBeCloseTo(0.75);
+      expect(a3.dashBlast).toBeNull();
+      const v3 = deriveStats(hero, attrs(1, 1, 3, 1));
+      expect(v3.regen).toBeCloseTo(0.1 + 0.24 + 1.2);
+      expect(v3.aura).toBeNull();
+      const v6 = deriveStats(hero, attrs(1, 1, 6, 1));
+      expect(v6.aura).not.toBeNull();
+      expect(v6.aura!.dps).toBeGreaterThan(10);
+      expect(v6.damageTakenMult).toBeCloseTo((hero.id === 'bum' ? 0.82 : 1) * 0.85);
+      const v10 = deriveStats(hero, attrs(1, 1, 10, 1));
+      expect(v10.phoenix).toBe(true);
+      expect(v10.maxHp).toBe(Math.round((hero.baseHp + 90) * 1.25));
+    }
+  });
+
+  it('gives each hero a unique power threshold kit', () => {
+    const iskra3 = deriveStats(HEROES.iskra, attrs(3, 1, 1, 1));
+    expect(iskra3.pierce).toBe(1);
+    expect(iskra3.damageMult).toBeCloseTo((1 + 0.14) * 1.1);
+    const iskra6 = deriveStats(HEROES.iskra, attrs(6, 1, 1, 1));
+    expect(iskra6.extraProjectiles).toBe(1);
+    expect(iskra6.critChance).toBeCloseTo(0.18 + 0.08);
+    const iskra10 = deriveStats(HEROES.iskra, attrs(10, 1, 1, 1));
+    expect(iskra10.splash).toEqual({ radius: 62, frac: 0.35 });
+    expect(iskra10.damageMult).toBeCloseTo((1 + 0.63) * 1.1 * 1.25);
+
+    const bum3 = deriveStats(HEROES.bum, attrs(3, 1, 1, 1));
+    expect(bum3.bombRadiusMult).toBeCloseTo(1.2);
+    expect(bum3.bombDoubleBlast).toBe(false);
+    const bum6 = deriveStats(HEROES.bum, attrs(6, 1, 1, 1));
+    expect(bum6.extraProjectiles).toBe(1);
+    expect(bum6.attackSpeedMult).toBeCloseTo(1.1);
+    const bum10 = deriveStats(HEROES.bum, attrs(10, 1, 1, 1));
+    expect(bum10.bombDoubleBlast).toBe(true);
+
+    const vyuga6 = deriveStats(HEROES.vyuga, attrs(6, 1, 1, 1));
+    expect(vyuga6.extraProjectiles).toBe(1);
+    expect(vyuga6.slowPower).toBeCloseTo(0.1);
+    const vyuga10 = deriveStats(HEROES.vyuga, attrs(10, 1, 1, 1));
+    expect(vyuga10.splash).toEqual({ radius: 64, frac: 0.35 });
+
+    const klyk3 = deriveStats(HEROES.klyk, attrs(3, 1, 1, 1));
+    expect(klyk3.meleeRangeMult).toBeCloseTo(1.2);
+    expect(klyk3.meleeArcMult).toBeCloseTo(1.15);
+    expect(klyk3.pierce).toBe(0);
+    const klyk10 = deriveStats(HEROES.klyk, attrs(10, 1, 1, 1));
+    expect(klyk10.slashWave).toBe(true);
+    expect(klyk10.splash).toBeNull();
+    expect(klyk10.periodicStrike).toBeNull();
+
+    const molfar3 = deriveStats(HEROES.molfar, attrs(3, 1, 1, 1));
+    expect(molfar3.chainJumpsBonus).toBe(1);
+    const molfar6 = deriveStats(HEROES.molfar, attrs(6, 1, 1, 1));
+    expect(molfar6.chainJumpsBonus).toBe(3);
+    const molfar10 = deriveStats(HEROES.molfar, attrs(10, 1, 1, 1));
+    expect(molfar10.chainJumpsBonus).toBe(5);
+    expect(molfar10.chainStunAll).toBeCloseTo(0.4);
+  });
+
+  it('gives each hero a unique agility threshold kit', () => {
+    const iskra6 = deriveStats(HEROES.iskra, attrs(1, 6, 1, 1));
+    expect(iskra6.dashBlast).toMatchObject({ radius: 95, damageMult: 1.6, element: 'fire' });
+    expect(iskra6.bladeStormEvery).toBe(0);
+    const iskra10 = deriveStats(HEROES.iskra, attrs(1, 10, 1, 1));
+    expect(iskra10.phantomDash).toBe(true);
+    expect(iskra10.dashBlast).toMatchObject({ radius: 125, damageMult: 2.3, element: 'fire' });
+    expect(iskra10.moveSpeed).toBeCloseTo(HEROES.iskra.moveSpeed * (1 + 0.03 * 9) * 1.15);
+
+    const bum6 = deriveStats(HEROES.bum, attrs(1, 6, 1, 1));
+    expect(bum6.dashBlast).toMatchObject({ radius: 100, element: 'fire' });
+    const molfar6 = deriveStats(HEROES.molfar, attrs(1, 6, 1, 1));
+    expect(molfar6.dashBlast).toMatchObject({ radius: 100, element: 'storm' });
+
+    const vyuga6 = deriveStats(HEROES.vyuga, attrs(1, 6, 1, 1));
+    expect(vyuga6.bladeStormEvery).toBe(5);
+    expect(vyuga6.bladeStormCount).toBe(6);
+    expect(vyuga6.dashBlast).toBeNull();
+    const vyuga10 = deriveStats(HEROES.vyuga, attrs(1, 10, 1, 1));
+    expect(vyuga10.phantomDash).toBe(true);
+    expect(vyuga10.dashBlast).toMatchObject({ radius: 120, element: 'frost', slowFactor: 0.6, slowDuration: 1.6 });
+
+    const klyk6 = deriveStats(HEROES.klyk, attrs(1, 6, 1, 1));
+    expect(klyk6.bladeStormEvery).toBe(5);
+    expect(klyk6.bladeStormCount).toBe(8);
+    const klyk10 = deriveStats(HEROES.klyk, attrs(1, 10, 1, 1));
+    expect(klyk10.dashBlast).toMatchObject({ radius: 115, damageMult: 2.0, element: 'poison' });
+  });
+
+  it('gives each hero unique arcana thresholds - no shared meteor for the wolf', () => {
+    const iskra6 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 6));
+    expect(iskra6.pickupRadius).toBeCloseTo(86 * 1.3 * 1.6);
+    expect(iskra6.xpMult).toBeCloseTo(1 + 0.1 + 0.2);
+    expect(iskra6.pickupHeal).toBe(1);
+    expect(iskra6.periodicStrike).toMatchObject({ kind: 'stars', count: 2, element: 'fire', radius: 85 });
+    expect(iskra6.periodicNova).toBeNull();
+    const iskra10 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 10));
+    expect(iskra10.abilityMult).toBeCloseTo((1 + 0.45) * 1.25);
+    expect(iskra10.periodicNova).toMatchObject({ kind: 'fire', element: 'fire', radius: 420 });
+
+    const bum6 = deriveStats(HEROES.bum, attrs(1, 1, 1, 6));
+    expect(bum6.pickupHeal).toBe(2);
+    expect(bum6.periodicStrike).toMatchObject({ kind: 'mortar', element: 'fire', radius: 100 });
+    expect(bum6.maxHp).toBe(Math.round((HEROES.bum.baseHp + 0) * 1.1));
+
+    const vyuga6 = deriveStats(HEROES.vyuga, attrs(1, 1, 1, 6));
+    expect(vyuga6.periodicStrike).toMatchObject({ kind: 'comet', element: 'frost', slowFactor: 0.6 });
+    const vyuga10 = deriveStats(HEROES.vyuga, attrs(1, 1, 1, 10));
+    expect(vyuga10.periodicNova).toMatchObject({ kind: 'frost', slowFactor: 0.5, radius: 430 });
+
+    const klyk6 = deriveStats(HEROES.klyk, attrs(1, 1, 1, 6));
+    expect(klyk6.periodicStrike).toBeNull();
+    expect(klyk6.periodicNova).toMatchObject({ kind: 'howl', radius: 160, stunDuration: 0.6 });
+    const klyk10 = deriveStats(HEROES.klyk, attrs(1, 1, 1, 10));
+    expect(klyk10.periodicStrike).toBeNull();
+    expect(klyk10.periodicNova).toMatchObject({ kind: 'blood_moon', radius: 380, element: 'poison', stunDuration: 0.9 });
+
+    const molfar6 = deriveStats(HEROES.molfar, attrs(1, 1, 1, 6));
+    expect(molfar6.periodicStrike).toMatchObject({ kind: 'meteor', element: 'storm', radius: 95 });
+    const molfar10 = deriveStats(HEROES.molfar, attrs(1, 1, 1, 10));
+    expect(molfar10.periodicNova).toMatchObject({ kind: 'storm', element: 'storm', radius: 430 });
+  });
+
+  it('themed auras differ by hero element', () => {
+    const auras = HERO_LIST.map((hero) => deriveStats(hero, attrs(1, 1, 6, 1)).aura!);
+    expect(auras.map((a) => a.element)).toEqual(['fire', 'fire', 'frost', 'poison', 'storm']);
+    expect(auras[2].slowFactor).toBeCloseTo(0.8);
+    expect(auras[2].slowDuration).toBeCloseTo(0.8);
+    expect(new Set(auras.map((a) => a.color)).size).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('XP curve and progression pacing', () => {
+  it('XP curve is steep, grows monotonically and requires 12 XP for level 2', () => {
     expect(xpRequired(1)).toBe(12);
     let prev = 0;
-    for (let l = 1; l <= 40; l++) {
+    for (let l = 1; l <= LEVEL_CAP; l++) {
       const need = xpRequired(l);
       expect(need).toBeGreaterThan(prev);
       prev = need;
@@ -158,18 +399,11 @@ describe('attribute system', () => {
     expect(totalXpForLevel(25)).toBeGreaterThan(4500);
   });
 
-  it('rolls up to three distinct non-maxed attributes', () => {
-    const rng = new RNG(42);
-    for (let i = 0; i < 30; i++) {
-      const choices = rollLevelUpChoices(attrs(5, 5, 5, 5), rng);
-      expect(choices).toHaveLength(3);
-      expect(new Set(choices).size).toBe(3);
-    }
-    // Если максимум у трёх атрибутов — остаётся только один вариант
-    const nearMax = attrs(10, 10, 10, 4);
-    expect(rollLevelUpChoices(nearMax, rng)).toEqual(['arcana']);
-    expect(availableAttrs(nearMax)).toEqual(['arcana']);
-    expect(allAttrsMaxed(nearMax)).toBe(false);
-    expect(allAttrsMaxed(attrs(10, 10, 10, 10))).toBe(true);
+  it('maxing all seven attributes requires far more levels than a story run can provide', () => {
+    // 7 атрибутов × 9 прибавок = 63 очка => минимум 63 повышения уровня (64-й уровень и выше)
+    expect(MAX_ATTR_POINTS).toBe(63);
+    expect(totalXpForLevel(31)).toBeGreaterThan(7500);
+    expect(totalXpForLevel(61)).toBeGreaterThan(35000);
+    expect(totalXpForLevel(61) / totalXpForLevel(31)).toBeGreaterThan(3.5);
   });
 });

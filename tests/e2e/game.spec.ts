@@ -13,6 +13,10 @@ declare global {
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.screen--menu')).toBeVisible();
+  // Даём headless-браузеру «прогреться»: сразу после первой отрисовки Chromium
+  // на короткое время троттлит requestAnimationFrame, и старт забега в этот
+  // момент растягивает первые кадры симуляции.
+  await page.waitForTimeout(400);
 });
 
 test.describe('СУМРАК — ключевые сценарии', () => {
@@ -115,12 +119,12 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     }));
     expect(after.state).toBe('running');
     expect(after.power).toBe(3);
-    expect(after.abilities).toContain('heavy_shot');
+    expect(after.abilities).toContain('iskra:power:3');
     expect(after.modalHtml).toBe('');
-    await expect(page.locator('.toast--ability')).toContainText('Тяжёлый залп');
+    await expect(page.locator('.toast--ability')).toContainText('Звёздное пробитие');
     await expect(page.locator('.hud-attr-row').nth(0)).toContainText('3');
-    await expect(page.locator('.hud-abilities')).toContainText('Тяжёлый залп');
-    await expect(page.locator('.toast--ability')).toContainText('Снаряды пробивают');
+    await expect(page.locator('.hud-abilities')).toContainText('Звёздное пробитие');
+    await expect(page.locator('.toast--ability')).toContainText('Болты пробивают');
 
     // Следующий уровень выбираем клавишей
     await page.evaluate(() => {
@@ -380,8 +384,16 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     await page.locator('[data-action="open-howto"]').click();
     await expect(page.locator('.screen--howto')).toBeVisible();
     await expect(page.locator('.howto-card')).toHaveCount(3);
-    await expect(page.locator('.howto-attr')).toHaveCount(4);
-    await expect(page.locator('.howto-ability')).toHaveCount(12);
+    await expect(page.locator('.howto-attr')).toHaveCount(7);
+    await expect(page.locator('.howto-attr.is-core')).toHaveCount(4);
+    await expect(page.locator('.howto-attr.is-passive')).toHaveCount(3);
+    await expect(page.locator('.howto-threshold-pill')).toHaveCount(12);
+    // В правилах можно раскрыть способности каждого из 5 героев: 5 × 12 = 60
+    await expect(page.locator('.hero-abilities-card')).toHaveCount(5);
+    await expect(page.locator('.hero-abilities-card .ha-item')).toHaveCount(60);
+    await expect(page.locator('.hero-abilities-card').nth(3)).toContainText('Лунный вой');
+    await expect(page.locator('.hero-abilities-card').nth(3)).not.toContainText('Метеор');
+    await expect(page.locator('.hero-abilities-card').nth(4)).toContainText('Метеор');
     await expect(page.locator('.screen--howto')).toContainText('Пробел');
     await expect(page.locator('.screen--howto')).toContainText('Бесконечный режим');
     await page.locator('.screen--howto .page-topbar [data-action="back"]').click();
@@ -411,7 +423,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
 
   test('все 5 героев стартуют, атакуют цель и имеют разные характеристики', async ({ page }) => {
     const heroes = ['iskra', 'bum', 'vyuga', 'klyk', 'molfar'] as const;
-    const results: Array<{ hero: string; attackType: string; damage: number; passive: string; weapon: string }> = [];
+    const results: Array<{ hero: string; attackType: string; damage: number; passive: string; weapon: string; element: string }> = [];
     for (const hero of heroes) {
       await page.evaluate((h) => {
         window.__app.startRun(h, 'story');
@@ -428,6 +440,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
           attackType: g.hero.attackType,
           weapon: g.hero.weaponName,
           passive: g.hero.passiveName,
+          element: g.hero.element,
           hp: g.enemies[0]?.hp ?? 0,
           damage: 400 - (g.enemies[0]?.hp ?? 0),
           attrSum: Object.values(g.player.attrs).reduce((a, b) => a + b, 0),
@@ -435,11 +448,12 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       });
       expect(r.state).toBe('running');
       expect(r.damage).toBeGreaterThan(0);
-      results.push({ hero, attackType: r.attackType, damage: r.damage, passive: r.passive, weapon: r.weapon });
+      results.push({ hero, attackType: r.attackType, damage: r.damage, passive: r.passive, weapon: r.weapon, element: r.element });
     }
     expect(new Set(results.map((r) => r.attackType)).size).toBe(5);
     expect(new Set(results.map((r) => r.passive)).size).toBe(5);
     expect(new Set(results.map((r) => r.weapon)).size).toBe(5);
+    expect(new Set(results.map((r) => r.element))).toEqual(new Set(['fire', 'frost', 'storm', 'poison']));
     // Все герои нанесли урон, при этом атаки разные по типу
     expect(results.map((r) => r.attackType).sort()).toEqual(['bolt', 'bomb', 'chain', 'shard', 'slash']);
   });

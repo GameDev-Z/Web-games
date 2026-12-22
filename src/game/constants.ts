@@ -15,9 +15,11 @@ export const MAX_FRAME_DT = 0.1;
 
 export const ATTR_MIN = 1;
 export const ATTR_MAX = 10;
-export const LEVEL_CAP = 40;
-/** Суммарное число очков атрибутов, доступных за забег */
-export const MAX_ATTR_POINTS = 4 * (ATTR_MAX - ATTR_MIN);
+export const LEVEL_CAP = 60;
+/** Базовые «героические» атрибуты, открывающие способности на 3 / 6 / 10 */
+export const CORE_ATTR_IDS = ['power', 'agility', 'vitality', 'arcana'] as const;
+/** Суммарное число очков атрибутов (7 атрибутов × 9 возможных прибавок) */
+export const MAX_ATTR_POINTS = 7 * (ATTR_MAX - ATTR_MIN);
 
 export const WAVE_DURATION = 25;
 export const STORY_WAVE_COUNT = 12;
@@ -47,7 +49,7 @@ export const COLORS = {
 } as const;
 
 export const HERO_IDS = ['iskra', 'bum', 'vyuga', 'klyk', 'molfar'] as const;
-export const ATTR_IDS = ['power', 'agility', 'vitality', 'arcana'] as const;
+export const ATTR_IDS = ['power', 'agility', 'vitality', 'arcana', 'element', 'resilience', 'luck'] as const;
 export const ENEMY_KINDS = [
   'slime',
   'bat',
@@ -65,6 +67,17 @@ export const ENEMY_KINDS = [
   'leech',
   'wisp',
 ] as const;
+
+export const ELEMENT_IDS = ['fire', 'frost', 'storm', 'poison'] as const;
+export type ElementKey = (typeof ELEMENT_IDS)[number];
+
+export const ELEMENTS: Record<'physical' | ElementKey, { name: string; color: string; icon: string; effect: string }> = {
+  physical: { name: 'Физический', color: '#e6ddc7', icon: '◇', effect: 'обычный удар' },
+  fire: { name: 'Огонь', color: '#ff8a4c', icon: '🔥', effect: 'поджигает: 3 с горения' },
+  frost: { name: 'Лёд', color: '#8fe0ff', icon: '❄', effect: 'замедляет цель' },
+  storm: { name: 'Гроза', color: '#ffe27a', icon: '⚡', effect: 'шокирует: +12% получаемого урона' },
+  poison: { name: 'Яд', color: '#b9ef5a', icon: '☠', effect: 'отравляет: 4 с урона' },
+};
 
 export const STORAGE_KEYS = {
   endlessBest: 'sumrak.endlessBest.v1',

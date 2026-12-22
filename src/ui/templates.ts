@@ -1,7 +1,8 @@
 import { HERO_LIST, HEROES } from '../game/heroes';
-import { ATTR_DEFS, ABILITIES, ATTR_LIST, describeNextThreshold, getThresholdStatus } from '../game/upgrades';
-import { ALL_ENEMY_DEFS, BOSS_DEF, ENEMY_DEF_LIST } from '../game/enemies';
-import { STORY_WAVE_COUNT } from '../game/constants';
+import { ATTR_DEFS, ATTR_LIST, describeNextThreshold } from '../game/upgrades';
+import { HERO_ABILITY_MAP, getHeroAbilities } from '../game/heroAbilities';
+import { BOSS_DEF, ENEMY_DEF_LIST } from '../game/enemies';
+import { ELEMENTS, ELEMENT_IDS, STORY_WAVE_COUNT } from '../game/constants';
 import type { AbilityId, AttrId, EnemyDef, HeroDef, HeroId, ModeId, RunStats } from '../game/types';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -125,7 +126,7 @@ export function menuTemplate(p: MenuParams): string {
         <div class="eyebrow"><span class="eyebrow-dot"></span> Мультяшный рогалик-выживание</div>
         <h1 class="game-logo" aria-label="Сумрак"><span class="logo-sun"></span><span class="logo-line">СУМ</span><span class="logo-line logo-line--accent">РАК</span></h1>
         <p class="game-tagline">Рассвет не наступит сам.</p>
-        <p class="menu-desc">Пять отважных героев, пятнадцать тварей из ночного леса и один очень голодный Пожиратель Сумрака. Держись до рассвета, прокачивай атрибуты и открывай способности!</p>
+        <p class="menu-desc">Пять отважных героев, пятнадцать тварей из ночного леса и один очень голодный Пожиратель Сумрака. Семь атрибутов, четыре стихии и уникальные способности каждого героя — держись до рассвета!</p>
         <div class="menu-actions">
           <button class="btn btn--primary btn--mode" data-action="select-mode" data-mode="story">
             <span class="btn-ic btn-ic--round">${icon('play')}</span>
@@ -165,7 +166,7 @@ export function menuTemplate(p: MenuParams): string {
         <div class="showcase-facts">
           <div class="fact fact--1"><strong>5</strong><span>героев</span></div>
           <div class="fact fact--2"><strong>15</strong><span>монстров</span></div>
-          <div class="fact fact--3"><strong>12</strong><span>способностей</span></div>
+          <div class="fact fact--3"><strong>60</strong><span>способностей</span></div>
         </div>
         <div class="showcase-caption"><span class="showcase-caption-line"></span> Ночь близко. Герои уже в сборе.</div>
       </div>
@@ -239,10 +240,13 @@ export function heroDetailHtml(heroId: HeroId, mode: ModeId): string {
   return `
     <div class="hero-detail-grid">
       <div class="detail-card detail-card--weapon" style="--hero-color:${hero.colors.ui}">
-        <span class="detail-kicker">${icon('sword')} Оружие</span>
+        <span class="detail-kicker">${icon('sword')} Оружие и стихия</span>
         <h3>${hero.weaponName}</h3>
         <p>${hero.weaponDesc}</p>
-        <div class="detail-tags">${hero.tags.map((t) => `<span>${t}</span>`).join('')}</div>
+        <div class="detail-tags">
+          <span class="detail-elem" style="--elem-color:${hero.elementColor}">${ELEMENTS[hero.element].icon} ${hero.elementName}: +15% урона и эффекты</span>
+          ${hero.tags.map((t) => `<span>${t}</span>`).join('')}
+        </div>
       </div>
       <div class="detail-card detail-card--passive" style="--hero-color:${hero.colors.ui}">
         <span class="detail-kicker">${icon('spark')} Личная особенность</span>
@@ -257,12 +261,12 @@ export function heroDetailHtml(heroId: HeroId, mode: ModeId): string {
             const val = hero.startAttrs[attr.id];
             return `<div class="start-attr" style="--attr-color:${attr.color}">
               <span class="start-attr-name"><i>${attr.icon}</i>${attr.name}</span>
-              <span class="pip-row">${Array.from({ length: 10 }, (_, i) => `<i class="pip ${i < val ? 'is-on' : ''} ${[3, 6, 10].includes(i + 1) ? 'is-th' : ''}"></i>`).join('')}</span>
+              <span class="pip-row">${Array.from({ length: 10 }, (_, i) => `<i class="pip ${i < val ? 'is-on' : ''} ${attr.thresholds.includes(i + 1) ? 'is-th' : ''}"></i>`).join('')}</span>
               <strong class="start-attr-val">${val}</strong>
             </div>`;
           }).join('')}
         </div>
-        <p class="detail-note">На 3, 6 и 10 очках атрибута открываются способности.</p>
+        <p class="detail-note">Сила, Ловкость, Живучесть и Магия открывают уникальные способности героя на 3, 6 и 10. Стихия, Стойкость и Удача — пассивные.</p>
       </div>
     </div>
     <div class="select-footer">
@@ -318,6 +322,26 @@ function threatPips(threat: number, color: string): string {
   return `<span class="threat-pips" style="--tc:${color}">${Array.from({ length: 5 }, (_, i) => `<i class="${i < threat ? 'is-on' : ''}"></i>`).join('')}</span><span class="threat-text">${threatLabel(threat)}</span>`;
 }
 
+function enemyElementsHtml(def: EnemyDef): string {
+  const el = def.element;
+  const attackChip =
+    el === 'physical'
+      ? `<span class="elem-chip elem--physical">Физический</span>`
+      : `<span class="elem-chip elem--${el}" title="${ELEMENTS[el].effect}">${ELEMENTS[el].icon} ${ELEMENTS[el].name}</span>`;
+  const res: string[] = [];
+  for (const key of ELEMENT_IDS) {
+    const v = def.resist?.[key];
+    if (!v) continue;
+    const info = ELEMENTS[key];
+    const weak = v < 0;
+    res.push(`<span class="elem-res ${weak ? 'is-weak' : 'is-resist'}">${weak ? 'слабость' : 'сопротивление'} ${info.name} ${weak ? '−' : '+'}${Math.round(Math.abs(v) * 100)}%</span>`);
+  }
+  return `<div class="enemy-elements">
+    <div class="enemy-elem-row"><span class="enemy-elem-label">Стихия атак:</span>${attackChip}</div>
+    ${res.length ? `<div class="enemy-res-row">${res.join('')}</div>` : ''}
+  </div>`;
+}
+
 function enemyCardTemplate(def: EnemyDef, boss = false): string {
   if (boss) {
     return `
@@ -330,6 +354,7 @@ function enemyCardTemplate(def: EnemyDef, boss = false): string {
           <span class="enemy-wave">Сюжет · волна ${def.unlockWave} · бесконечный режим · каждые 5 волн</span>
           <h3>${def.name}</h3>
           <p class="boss-card-sub">${def.title}</p>
+          ${enemyElementsHtml(def)}
           <div class="enemy-feature"><span>Особенность</span><p>${def.feature}</p></div>
           <p class="enemy-desc">${def.description}</p>
           <div class="enemy-card-foot">
@@ -350,6 +375,7 @@ function enemyCardTemplate(def: EnemyDef, boss = false): string {
           <div class="enemy-threat">${threatPips(def.threat, def.color)}</div>
         </div>
       </div>
+      ${enemyElementsHtml(def)}
       <div class="enemy-feature"><span>Особенность</span><p>${def.feature}</p></div>
       <p class="enemy-desc">${def.description}</p>
       <div class="enemy-card-foot"><span>${icon('skull')} ${def.hp} HP</span><span>${icon('spark')} ${def.xp} опыта</span></div>
@@ -390,8 +416,9 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
           <h3>${icon('spark')} Путь к рассвету</h3>
           <ol class="flow-list">
             <li><strong>Собирай искры опыта</strong> из поверженных врагов — они летят к тебе сами, если подойти ближе.</li>
-            <li><strong>Повышай уровень</strong> и выбирай одно из трёх очков атрибутов: Силу, Ловкость, Живучесть или Магию.</li>
-            <li><strong>Открывай способности</strong> на 3, 6 и 10 очках каждого атрибута — всего их 12.</li>
+            <li><strong>Повышай уровень</strong> и выбирай одно из трёх очков среди семи атрибутов: Силы, Ловкости, Живучести, Магии, Стихии, Стойкости или Удачи.</li>
+            <li><strong>Открывай способности героя</strong> на 3, 6 и 10 очках Силы, Ловкости, Живучести и Магии — у каждого героя свои 12 способностей. Стихия, Стойкость и Удача дают только пассивные бонусы.</li>
+            <li><strong>Следи за стихиями:</strong> у врагов есть слабости и сопротивления. Огонь поджигает, лёд замедляет, гроза шокирует, яд отравляет.</li>
             <li><strong>Сюжет:</strong> 12 волн за 5 минут, затем бой с Пожирателем Сумрака. Победа завершает забег рассветом.</li>
             <li><strong>Бесконечный режим:</strong> волны растут без предела, а босс возвращается каждые 5 волн и становится сильнее.</li>
           </ol>
@@ -399,30 +426,52 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
         <article class="howto-card howto-card--tips">
           <h3>${icon('flame')} Советы бывалого</h3>
           <p><strong>Красные зоны и полосы</strong> — телеграфы атак. У псов и босса это рывок, у голема — град камней, у поганки — взрыв.</p>
-          <p><strong>Призрак</strong> неуязвим в тумане, <strong>тыквенный рыцарь</strong> получает лишь 30% урона под щитом, а <strong>слизни</strong> делятся пополам.</p>
-          <p><strong>Комбинируй атрибуты:</strong> Сила 6 даёт дополнительный снаряд, Ловкость 3 — второй рывок, Живучесть 10 — возрождение Феникса, Магия 10 — нова Затмения.</p>
+          <p><strong>Призрак</strong> неуязвим в тумане, <strong>тыквенный рыцарь</strong> получает лишь 30% урона под щитом, а <strong>слизни</strong> делятся пополам. <strong>Паутина паука</strong> оцепеняет: герой на миг не может двигаться и делать рывок.</p>
+          <p><strong>Способности уникальны:</strong> на Магии 6 и 10 Искра призывает звездопад и сверхновую, Бум — бомбардировку и огненный шторм, Вьюга — комету и ледниковый период, Клык — лунный вой и кровавую луну, а Мольфар — метеор и гнев небес. Ловкость 3 даёт второй рывок, Живучесть 10 — возрождение.</p>
         </article>
       </div>
-      <h3 class="howto-subtitle">Атрибуты и способности на порогах</h3>
+      <h3 class="howto-subtitle">Семь атрибутов</h3>
       <div class="howto-attrs">
         ${ATTR_LIST.map((attr) => {
-          const status = getThresholdStatus(attr.id, 0);
-          return `<article class="howto-attr" style="--attr-color:${attr.color}">
+          const core = !attr.passive;
+          return `<article class="howto-attr ${core ? 'is-core' : 'is-passive'}" style="--attr-color:${attr.color}">
             <header class="howto-attr-head">
               <span class="howto-attr-ic">${attr.icon}</span>
               <div><h4>${attr.name}</h4><span>Каждый пункт: ${attr.perPoint}</span></div>
+              <span class="howto-attr-kind">${core ? 'способности 3 · 6 · 10' : 'пассивный'}</span>
             </header>
-            <div class="howto-ability-list">
-              ${status
+            ${
+              core
+                ? `<div class="howto-threshold-row">${(attr.thresholds as number[])
+                    .map((t) => `<span class="howto-threshold-pill">${t}</span>`)
+                    .join('')}<span>У каждого героя — свои три способности на этих порогах.</span></div>`
+                : `<p class="howto-attr-hint">${attr.passiveHint ?? ''}</p>`
+            }
+          </article>`;
+        }).join('')}
+      </div>
+      <h3 class="howto-subtitle">Уникальные способности героев</h3>
+      <p class="howto-lead-small">У каждого героя 12 своих способностей: по три на Силу, Ловкость, Живучесть и Магию. Разверни карточку, чтобы изучить набор.</p>
+      <div class="hero-abilities-grid">
+        ${HERO_LIST.map((hero) => {
+          const list = getHeroAbilities(hero.id);
+          return `<details class="hero-abilities-card" style="--hc:${hero.colors.ui}">
+            <summary>
+              <span class="ha-avatar" style="--hc:${hero.colors.ui}">${hero.name.slice(0, 1)}</span>
+              <span class="ha-title"><strong>${hero.name}</strong><small>${ELEMENTS[hero.element].icon} ${hero.elementName} · ${hero.role}</small></span>
+              <span class="ha-count">12 способностей</span>
+            </summary>
+            <div class="ha-list">
+              ${list
                 .map(
-                  ({ ability }) => `<div class="howto-ability">
-                    <span class="howto-threshold">${ability.threshold}</span>
-                    <div><strong>${ability.name}</strong><p>${ability.description}</p></div>
+                  (a) => `<div class="ha-item">
+                    <span class="ha-thr" style="--ac:${ATTR_DEFS[a.attr].color}">${ATTR_DEFS[a.attr].short} ${a.threshold}</span>
+                    <div><strong>${a.name}</strong><p>${a.description}</p></div>
                   </div>`,
                 )
                 .join('')}
             </div>
-          </article>`;
+          </details>`;
         }).join('')}
       </div>
       <div class="howto-footer">
@@ -437,27 +486,29 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
 //  Модалки: повышение уровня, пауза
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function levelUpTemplate(level: number, choices: AttrId[], attrs: Record<AttrId, number>): string {
+export function levelUpTemplate(level: number, choices: AttrId[], attrs: Record<AttrId, number>, heroId: HeroId): string {
+  const hero = HEROES[heroId];
   return `
     <div class="modal-backdrop modal-backdrop--levelup">
       <div class="modal levelup-modal" role="dialog" aria-modal="true" aria-label="Повышение уровня">
         <div class="levelup-head">
-          <span class="levelup-badge">${icon('star')} Уровень ${level}</span>
+          <span class="levelup-badge">${icon('star')} Уровень ${level} · ${hero.name}</span>
           <h2>Выбери, что усилить</h2>
-          <p>Одно очко — один атрибут. На 3, 6 и 10 очках открываются новые способности.</p>
+          <p>Одно очко — один из семи атрибутов. Сила, Ловкость, Живучесть и Магия открывают уникальные способности героя на 3, 6 и 10.</p>
         </div>
         <div class="levelup-cards levelup-cards--${choices.length}">
-          ${choices.map((id, idx) => levelUpCard(id, idx, attrs[id])).join('')}
+          ${choices.map((id, idx) => levelUpCard(heroId, id, idx, attrs[id])).join('')}
         </div>
         <div class="levelup-foot">Нажми <kbd>1</kbd> <kbd>2</kbd> или <kbd>3</kbd> — или кликни по карточке</div>
       </div>
     </div>`;
 }
 
-function levelUpCard(id: AttrId, index: number, value: number): string {
+function levelUpCard(heroId: HeroId, id: AttrId, index: number, value: number): string {
   const attr = ATTR_DEFS[id];
-  const next = describeNextThreshold(id, value);
+  const next = describeNextThreshold(heroId, id, value);
   const willUnlock = next?.reachesNow;
+  const passive = !!attr.passive;
   return `
     <button class="levelup-card ${willUnlock ? 'will-unlock' : ''}" style="--attr-color:${attr.color}" data-action="pick-attr" data-attr="${id}">
       <span class="levelup-key">${index + 1}</span>
@@ -469,18 +520,20 @@ function levelUpCard(id: AttrId, index: number, value: number): string {
         </div>
       </div>
       <div class="levelup-pips" aria-hidden="true">
-        ${Array.from({ length: 10 }, (_, i) => `<i class="${i < value + 1 ? 'is-on' : ''} ${[3, 6, 10].includes(i + 1) ? 'is-th' : ''} ${i + 1 === value + 1 ? 'is-new' : ''}"></i>`).join('')}
+        ${Array.from({ length: 10 }, (_, i) => `<i class="${i < value + 1 ? 'is-on' : ''} ${attr.thresholds.includes(i + 1) ? 'is-th' : ''} ${i + 1 === value + 1 ? 'is-new' : ''}"></i>`).join('')}
       </div>
       <p class="levelup-perpoint"><span class="perpoint-label">Пассивные характеристики за очко</span><strong>${attr.perPoint}</strong></p>
-      <div class="levelup-next ${willUnlock ? 'is-now' : ''}">
+      <div class="levelup-next ${willUnlock ? 'is-now' : ''} ${passive ? 'is-passive' : ''}">
         ${
-          next
-            ? `<span class="levelup-next-label">${willUnlock ? `${icon('spark')} Откроется сейчас!` : `Способность на ${next.threshold} очках`}</span>
-               <div class="levelup-next-ability">
-                 <span class="ability-gem">${next.ability.icon}</span>
-                 <div><strong>${next.ability.name}</strong><p>${next.ability.description}</p></div>
-               </div>`
-            : `<span class="levelup-next-label">Ветка освоена</span><p class="levelup-maxed">Все способности этого атрибута уже открыты. Каждое очко продолжает усиливать героя.</p>`
+          passive
+            ? `<span class="levelup-next-label">${icon('spark')} Пассивный атрибут</span><p class="levelup-passive-text">${attr.passiveHint ?? 'Даёт только пассивные характеристики и не открывает способностей.'}</p>`
+            : next
+              ? `<span class="levelup-next-label">${willUnlock ? `${icon('spark')} Откроется сейчас!` : `Способность на ${next.threshold} очках`}</span>
+                 <div class="levelup-next-ability">
+                   <span class="ability-gem">${next.ability.icon}</span>
+                   <div><strong>${next.ability.name}</strong><p>${next.ability.description}</p></div>
+                 </div>`
+              : `<span class="levelup-next-label">Ветка освоена</span><p class="levelup-maxed">Все способности этого атрибута уже открыты. Каждое очко продолжает усиливать героя.</p>`
         }
       </div>
     </button>`;
@@ -543,7 +596,8 @@ function abilityIcons(ids: AbilityId[]): string {
   if (ids.length === 0) return `<span class="result-no-abilities">Ни одной способности — в следующий раз обязательно!</span>`;
   return ids
     .map((id) => {
-      const ability = ABILITIES[id];
+      const ability = HERO_ABILITY_MAP[id];
+      if (!ability) return '';
       const attr = ATTR_DEFS[ability.attr];
       return `<span class="result-ability" style="--attr-color:${attr.color}" title="${ability.name}: ${ability.description}"><i>${ability.icon}</i><span>${ability.short}</span></span>`;
     })

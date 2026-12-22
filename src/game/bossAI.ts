@@ -164,7 +164,7 @@ export function updateBossAI(game: Game, enemy: Enemy, dt: number): void {
       const b = game.playBounds;
       const hitWall = enemy.x <= b.minX + 5 || enemy.x >= b.maxX - 5 || enemy.y <= b.minY + 5 || enemy.y >= b.maxY - 5;
       if (boss.modeTimer <= 0 || hitWall) {
-        game.scheduleEnemyBlast(enemy.x, enemy.y, 150, 0.34, enemy.baseDamage * 1.25, 'shockwave', '#ff8a3d');
+        game.scheduleEnemyBlast(enemy.x, enemy.y, 150, 0.34, enemy.baseDamage * 1.25, 'shockwave', '#ff8a3d', 'storm');
         game.fx.ring(enemy.x, enemy.y, 100, 0.32, '#ffd15c', 7);
         boss.mode = 'recover';
         boss.modeTimer = phase2 ? 1.0 : 1.3;
@@ -271,6 +271,7 @@ function spawnBossOrb(game: Game, enemy: Enemy, angle: number, speed: number, da
     damage,
     color: phase2 ? '#ff8fc7' : '#b18cff',
     life: 6.5,
+    element: 'storm',
   });
 }
 
