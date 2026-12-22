@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import {
   ABILITIES,
   ABILITY_LIST,
@@ -120,22 +120,22 @@ describe('attribute system', () => {
     expect(low.starfall).toBe(false);
 
     const mid = deriveStats(hero, attrs(3, 3, 3, 3));
-    expect(mid.damageMult).toBeCloseTo((1 + 0.16) * 1.1);
-    expect(mid.maxHp).toBe(hero.baseHp + 24);
+    expect(mid.damageMult).toBeCloseTo((1 + 0.14) * 1.1);
+    expect(mid.maxHp).toBe(hero.baseHp + 20);
     expect(mid.dashCharge).toBe(true);
     expect(mid.secondWind).toBe(true);
     expect(mid.starMagnet).toBe(true);
-    expect(mid.pickupRadius).toBeCloseTo(86 * 1.16 * 1.6);
-    expect(mid.regen).toBeCloseTo(0.12 + 0.3 + 1.2);
+    expect(mid.pickupRadius).toBeCloseTo(86 * 1.12 * 1.6);
+    expect(mid.regen).toBeCloseTo(0.1 + 0.24 + 1.2);
 
     const high = deriveStats(hero, attrs(10, 10, 10, 10));
     expect(high.heavyShot && high.doubleShot && high.shatter).toBe(true);
     expect(high.bladestorm && high.phantomStep).toBe(true);
     expect(high.thornArmor && high.phoenix).toBe(true);
     expect(high.eclipse && high.starfall).toBe(true);
-    expect(high.maxHp).toBe(Math.round((hero.baseHp + 108) * 1.25));
+    expect(high.maxHp).toBe(Math.round((hero.baseHp + 90) * 1.25));
     expect(high.damageTakenMult).toBeCloseTo(0.85);
-    expect(high.damageMult).toBeCloseTo((1 + 0.72) * 1.1 * 1.25);
+    expect(high.damageMult).toBeCloseTo((1 + 0.63) * 1.1 * 1.25);
   });
 
   it('applies hero-specific passive modifiers', () => {
@@ -146,16 +146,16 @@ describe('attribute system', () => {
     expect(iskra.damageTakenMult).toBeCloseTo(1);
   });
 
-  it('XP curve grows monotonically, level 1 requires 8 XP', () => {
-    expect(xpRequired(1)).toBe(8);
+  it('XP curve is steeper, grows monotonically and requires 12 XP for level 2', () => {
+    expect(xpRequired(1)).toBe(12);
     let prev = 0;
     for (let l = 1; l <= 40; l++) {
       const need = xpRequired(l);
       expect(need).toBeGreaterThan(prev);
       prev = need;
     }
-    expect(totalXpForLevel(10)).toBeGreaterThan(200);
-    expect(totalXpForLevel(25)).toBeGreaterThan(1500);
+    expect(totalXpForLevel(10)).toBeGreaterThan(450);
+    expect(totalXpForLevel(25)).toBeGreaterThan(4500);
   });
 
   it('rolls up to three distinct non-maxed attributes', () => {

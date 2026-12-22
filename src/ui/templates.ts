@@ -471,7 +471,7 @@ function levelUpCard(id: AttrId, index: number, value: number): string {
       <div class="levelup-pips" aria-hidden="true">
         ${Array.from({ length: 10 }, (_, i) => `<i class="${i < value + 1 ? 'is-on' : ''} ${[3, 6, 10].includes(i + 1) ? 'is-th' : ''} ${i + 1 === value + 1 ? 'is-new' : ''}"></i>`).join('')}
       </div>
-      <p class="levelup-perpoint">${attr.perPoint}</p>
+      <p class="levelup-perpoint"><span class="perpoint-label">Пассивные характеристики за очко</span><strong>${attr.perPoint}</strong></p>
       <div class="levelup-next ${willUnlock ? 'is-now' : ''}">
         ${
           next

@@ -132,7 +132,7 @@ export const ATTR_DEFS: Record<AttrId, AttrDef> = {
     name: 'Сила',
     short: 'СИЛ',
     tagline: 'Больнее бьёшь',
-    perPoint: '+8% к урону',
+    perPoint: '+7% к урону',
     icon: '⚔',
     color: '#ff7a6b',
     thresholds: [ABILITIES.heavy_shot, ABILITIES.double_shot, ABILITIES.shatter],
@@ -142,7 +142,7 @@ export const ATTR_DEFS: Record<AttrId, AttrDef> = {
     name: 'Ловкость',
     short: 'ЛОВ',
     tagline: 'Быстрее двигаешься и стреляешь',
-    perPoint: '+3,5% скорость, +4% темп атак',
+    perPoint: '+3% скорость, +3,5% темп атак',
     icon: '⚡',
     color: '#69c8ff',
     thresholds: [ABILITIES.dash_charge, ABILITIES.bladestorm, ABILITIES.phantom_step],
@@ -152,7 +152,7 @@ export const ATTR_DEFS: Record<AttrId, AttrDef> = {
     name: 'Живучесть',
     short: 'ЖИВ',
     tagline: 'Крепче здоровье и регенерация',
-    perPoint: '+12 макс. HP, +0,15 HP/с',
+    perPoint: '+10 макс. HP, +0,12 HP/с',
     icon: '♥',
     color: '#8fe07a',
     thresholds: [ABILITIES.second_wind, ABILITIES.thorn_armor, ABILITIES.phoenix],
@@ -162,7 +162,7 @@ export const ATTR_DEFS: Record<AttrId, AttrDef> = {
     name: 'Магия',
     short: 'МАГ',
     tagline: 'Сильнее способности и сбор опыта',
-    perPoint: '+7% область, +8% сбор, +5% опыт, +6% сила способностей',
+    perPoint: '+6% область, +6% сбор, +2% опыт, +5% сила способностей',
     icon: '✦',
     color: '#c49bff',
     thresholds: [ABILITIES.star_magnet, ABILITIES.starfall, ABILITIES.eclipse],
@@ -237,19 +237,19 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>): Deriv
   const starfall = arcana >= 6;
   const eclipse = arcana >= 10;
 
-  const baseMaxHp = hero.baseHp + 12 * (vitality - 1);
+  const baseMaxHp = hero.baseHp + 10 * (vitality - 1);
   const heroDamageTaken = hero.id === 'bum' ? 0.82 : 1;
 
   return {
     maxHp: Math.round(baseMaxHp * (phoenix ? 1.25 : 1)),
-    damageMult: (1 + 0.08 * (power - 1)) * (heavyShot ? 1.1 : 1) * (shatter ? 1.25 : 1),
-    moveSpeed: hero.moveSpeed * (1 + 0.035 * (agility - 1)) * (phantomStep ? 1.15 : 1),
-    attackSpeedMult: 1 + 0.04 * (agility - 1),
-    areaMult: 1 + 0.07 * (arcana - 1),
-    pickupRadius: 86 * (1 + 0.08 * (arcana - 1)) * (starMagnet ? 1.6 : 1),
-    xpMult: 1 + 0.05 * (arcana - 1) + (starMagnet ? 0.2 : 0),
-    abilityMult: (1 + 0.06 * (arcana - 1)) * (eclipse ? 1.25 : 1),
-    regen: 0.12 + 0.15 * (vitality - 1) + (secondWind ? 1.2 : 0),
+    damageMult: (1 + 0.07 * (power - 1)) * (heavyShot ? 1.1 : 1) * (shatter ? 1.25 : 1),
+    moveSpeed: hero.moveSpeed * (1 + 0.03 * (agility - 1)) * (phantomStep ? 1.15 : 1),
+    attackSpeedMult: 1 + 0.035 * (agility - 1),
+    areaMult: 1 + 0.06 * (arcana - 1),
+    pickupRadius: 86 * (1 + 0.06 * (arcana - 1)) * (starMagnet ? 1.6 : 1),
+    xpMult: 1 + 0.02 * (arcana - 1) + (starMagnet ? 0.2 : 0),
+    abilityMult: (1 + 0.05 * (arcana - 1)) * (eclipse ? 1.25 : 1),
+    regen: 0.1 + 0.12 * (vitality - 1) + (secondWind ? 1.2 : 0),
     damageTakenMult: heroDamageTaken * (thornArmor ? 0.85 : 1),
     heavyShot,
     doubleShot,
@@ -273,7 +273,7 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>): Deriv
 /** Сколько опыта нужно, чтобы подняться с уровня `level` на следующий. */
 export function xpRequired(level: number): number {
   const l = Math.max(0, level - 1);
-  return Math.floor(8 + l * 4.5 + Math.pow(l, 1.55) * 1.1);
+  return Math.floor(12 + l * 6.5 + Math.pow(l, 1.7) * 1.4);
 }
 
 /** Суммарный опыт для достижения уровня (начиная с 1). Используется в тестах/балансе. */
