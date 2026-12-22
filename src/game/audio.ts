@@ -549,6 +549,13 @@ export class AudioEngine {
         this.tone(1567.98, t + 0.3, 0.42, 'sine', 0.044, out);
         this.noise(t + 0.2, 0.4, 0.032, 7500, 'highpass', out);
         break;
+      case 'artifactReroll':
+        // Шорох и переворот карточек: короткий свуш и восходящий звон
+        this.noise(t, 0.3, 0.05, 1400, 'bandpass', out);
+        this.tone(392, t + 0.04, 0.12, 'triangle', 0.05, out);
+        this.tone(523.25, t + 0.13, 0.12, 'triangle', 0.055, out);
+        this.tone(783.99, t + 0.23, 0.24, 'sine', 0.05, out);
+        break;
       case 'meteor':
         if (this.throttled('meteor', 200)) return;
         this.noise(t, 0.45, 0.04, 900, 'bandpass', out);

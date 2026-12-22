@@ -1847,10 +1847,134 @@ kbd {
 .artifact-foot {
   position: relative;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
   text-align: center;
   font-size: 11.5px;
   font-weight: 700;
   color: rgba(255, 244, 214, 0.48);
+}
+.artifact-reroll-chip b {
+  color: #ffe27a;
+}
+.artifact-reroll-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.artifact-reroll-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 209, 92, 0.62);
+  background: linear-gradient(180deg, rgba(255, 209, 92, 0.18), rgba(20, 16, 46, 0.75));
+  color: #fff4d6;
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 3px 0 rgba(7, 8, 26, 0.55), 0 0 20px rgba(255, 209, 92, 0.12);
+  transition: transform 0.16s ease, background 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+.artifact-reroll-btn b {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 209, 92, 0.95);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1.35;
+}
+.artifact-reroll-btn kbd {
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(255, 244, 214, 0.45);
+  background: rgba(8, 8, 28, 0.55);
+  color: #fff4d6;
+}
+.artifact-reroll-ic {
+  font-size: 16px;
+  line-height: 1;
+  color: #ffe27a;
+}
+.artifact-reroll-btn:hover:not(:disabled),
+.artifact-reroll-btn:focus-visible:not(:disabled) {
+  transform: translateY(-2px);
+  background: linear-gradient(180deg, rgba(255, 209, 92, 0.3), rgba(34, 26, 64, 0.85));
+  box-shadow: 0 5px 0 rgba(7, 8, 26, 0.55), 0 0 28px rgba(255, 209, 92, 0.3);
+  outline: none;
+}
+.artifact-reroll-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+  filter: grayscale(0.55);
+}
+.artifact-reroll-hint {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(255, 244, 214, 0.42);
+}
+.artifact-modal.is-rerolling .artifact-choice-card {
+  animation: artifactCardRerollOut 0.34s ease both;
+  pointer-events: none;
+}
+.artifact-modal.is-rerolling .artifact-reroll-btn {
+  pointer-events: none;
+  opacity: 0.5;
+}
+.artifact-modal.is-rerolled .artifact-choice-card {
+  animation: artifactCardRerollIn 0.56s cubic-bezier(0.16, 1, 0.3, 1) var(--card-delay) backwards;
+}
+.artifact-modal.is-rerolled .artifact-rays {
+  opacity: 0.27;
+}
+.toast--reroll {
+  border-color: rgba(255, 209, 92, 0.55);
+  background: linear-gradient(90deg, rgba(42, 34, 22, 0.97), rgba(22, 22, 58, 0.97));
+}
+.toast--reroll .toast-ic--reroll {
+  background: #ffd15c;
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  font-family: var(--font-display);
+  font-size: 20px;
+}
+.toast--reroll .toast-body em {
+  color: #ffe27a;
+}
+@keyframes artifactCardRerollOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotateY(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.88) rotateY(70deg);
+  }
+}
+@keyframes artifactCardRerollIn {
+  0% {
+    opacity: 0;
+    transform: translateY(22px) scale(0.88) rotateY(-70deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotateY(0deg);
+  }
 }
 
 @keyframes artifactModalIn {

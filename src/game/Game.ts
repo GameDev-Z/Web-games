@@ -183,6 +183,9 @@ export class Game {
   levelUpChoices: AttrId[] = [];
   /** Три артефакта, предложенные на выбор (пусто, если выбора нет) */
   artifactOffer: ArtifactId[] = [];
+  /** Остаток рероллов карточек артефактов: 3 в сюжете, в бесконечном +1 каждые 2 минуты */
+  rerollsLeft = 3;
+  private nextEndlessRerollTime = 120;
   /** Очередь наград-артефактов, ожидающих выбора (уровень / минибосс) */
   private pendingArtifactSources: Array<'level' | 'miniboss'> = [];
   private artifactOfferSource: 'level' | 'miniboss' = 'level';
@@ -368,6 +371,8 @@ export class Game {
     this.bossName = 'Пожиратель Сумрака';
     this.levelUpChoices = [];
     this.artifactOffer = [];
+    this.rerollsLeft = 3;
+    this.nextEndlessRerollTime = 120;
     this.pendingArtifactSources = [];
     this.artifactOfferSource = 'level';
     this.enemies = [];
@@ -546,6 +551,15 @@ export class Game {
 
   protected updateRun(dt: number): void {
     this.time += dt;
+    // Бесконечный режим: +1 реролл карточек артефактов каждые 2 минуты
+    if (this.mode === 'endless') {
+      while (this.time >= this.nextEndlessRerollTime) {
+        this.nextEndlessRerollTime += 120;
+        this.rerollsLeft++;
+        this.emit('rerollGained', { total: this.rerollsLeft });
+        this.pushLog(`Реролл +1 (доступно: ${this.rerollsLeft})`);
+      }
+    }
     const p = this.player;
     p.animTime += dt;
     p.invuln = Math.max(0, p.invuln - dt);
@@ -2046,6 +2060,9 @@ export class Game {
         count: p.artifacts.length,
         total: ARTIFACT_LIST.length,
         power: this.artifactPower,
+        rerollsLeft: this.rerollsLeft,
+        canReroll: this.canRerollArtifacts,
+        rerolled: false,
       });
       return;
     }
@@ -2057,6 +2074,43 @@ export class Game {
       this.setState('running');
       this.emit('artifactResolved', { remaining: 0 });
     }
+  }
+
+  /** Можно ли сейчас перевыбрать предложенные карточки артефактов. */
+  get canRerollArtifacts(): boolean {
+    if (this.state !== 'artifact' || this.rerollsLeft <= 0) return false;
+    const p = this.player;
+    const remaining = ARTIFACT_LIST.filter((a) => !p.artifacts.includes(a.id)).length;
+    return remaining > this.artifactOffer.length;
+  }
+
+  /** Реролл карточек артефактов: тратит одну попытку и выдаёт новые варианты. */
+  rerollArtifacts(): boolean {
+    if (!this.canRerollArtifacts) return false;
+    const p = this.player;
+    const current = [...this.artifactOffer];
+    const remaining = ARTIFACT_LIST.filter((a) => !p.artifacts.includes(a.id));
+    this.rerollsLeft--;
+    // Если вариантов достаточно, исключаем прежние карточки из нового предложения
+    const pool = remaining.length >= current.length * 2 ? remaining.filter((a) => !current.includes(a.id)) : remaining;
+    const next = this.rng
+      .shuffle(pool)
+      .slice(0, Math.min(current.length, pool.length))
+      .map((a) => a.id);
+    this.artifactOffer = next;
+    this.sfx('artifactReroll');
+    this.addShake(1.5, 0.12);
+    this.emit('artifactChoice', {
+      choices: [...next],
+      source: this.artifactOfferSource,
+      count: p.artifacts.length,
+      total: ARTIFACT_LIST.length,
+      power: this.artifactPower,
+      rerollsLeft: this.rerollsLeft,
+      canReroll: this.rerollsLeft > 0 && remaining.length > next.length,
+      rerolled: true,
+    });
+    return true;
   }
 
   /** Игрок выбрал одну из трёх карточек артефакта. */

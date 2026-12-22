@@ -714,6 +714,12 @@ export interface ArtifactChoicePayload {
   total: number;
   /** Текущая сила артефактов (Удача + «Счастливая монетка») */
   power: number;
+  /** Сколько рероллов осталось в забеге */
+  rerollsLeft: number;
+  /** Можно ли сейчас перевыбрать карточки */
+  canReroll: boolean;
+  /** true, если окно открыто после реролла */
+  rerolled: boolean;
 }
 
 export interface GameEvents {
@@ -726,6 +732,7 @@ export interface GameEvents {
   artifact: ArtifactGrantedPayload;
   artifactChoice: ArtifactChoicePayload;
   artifactResolved: { remaining: number };
+  rerollGained: { total: number };
   victory: RunStats;
   defeat: RunStats;
   stateChanged: GameState;

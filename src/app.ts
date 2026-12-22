@@ -75,6 +75,7 @@ export class App {
 
   private hud: HudController | null = null;
   private artifactPicking = false;
+  private artifactRerolling = false;
   private returnScreen: 'menu' | 'hero-select' = 'menu';
   private lastPortraitAt = 0;
   private readonly uiRoot: HTMLElement;
@@ -151,15 +152,20 @@ export class App {
     this.game.on('artifactChoice', (p) => {
       if (this.screen === 'game' && this.hud) {
         this.artifactPicking = false;
+        this.artifactRerolling = false;
         this.hud.modalRoot.innerHTML = artifactChoiceTemplate(p);
       }
     });
     this.game.on('artifactResolved', () => {
       if (this.screen === 'game' && this.hud) {
         this.artifactPicking = false;
+        this.artifactRerolling = false;
         this.hud.modalRoot.innerHTML = '';
         this.hud.update();
       }
+    });
+    this.game.on('rerollGained', (p) => {
+      if (this.screen === 'game') this.showRerollToast(p.total);
     });
     this.game.on('ability', (p) => {
       if (this.screen === 'game') this.showAbilityToast(p.ability);
@@ -203,6 +209,11 @@ export class App {
         return;
       }
       if (st === 'artifact') {
+        if (e.code === 'KeyR') {
+          e.preventDefault();
+          this.rerollArtifacts();
+          return;
+        }
         let idx = -1;
         if (e.code.startsWith('Digit')) idx = Number(e.code.slice(5)) - 1;
         else if (e.code.startsWith('Numpad')) idx = Number(e.code.slice(6)) - 1;
@@ -336,6 +347,10 @@ export class App {
           if (artifactId) this.pickArtifact(artifactId, target);
           break;
         }
+        case 'reroll-artifact': {
+          this.rerollArtifacts();
+          break;
+        }
         default:
           break;
       }
@@ -348,9 +363,28 @@ export class App {
     this.game.chooseAttribute(attr);
   }
 
+  /** Реролл карточек артефактов: анимация переворота, затем новые три карточки. */
+  private rerollArtifacts(): void {
+    if (this.screen !== 'game' || this.game.state !== 'artifact' || this.artifactPicking || this.artifactRerolling) return;
+    if (!this.game.canRerollArtifacts) return;
+    this.artifactRerolling = true;
+    this.audio.play('artifactReroll');
+    const root = this.hud?.modalRoot;
+    const modal = root?.querySelector<HTMLElement>('.artifact-modal');
+    if (modal) modal.classList.add('is-rerolling');
+    window.setTimeout(() => {
+      const ok = this.game.rerollArtifacts();
+      if (!ok) {
+        this.artifactRerolling = false;
+        const currentModal = this.hud?.modalRoot.querySelector<HTMLElement>('.artifact-modal');
+        currentModal?.classList.remove('is-rerolling');
+      }
+    }, 340);
+  }
+
   /** Выбор артефакта: короткая торжественная анимация карточки, затем выдача. */
   private pickArtifact(id: ArtifactId, card?: HTMLElement): void {
-    if (this.screen !== 'game' || this.game.state !== 'artifact' || this.artifactPicking) return;
+    if (this.screen !== 'game' || this.game.state !== 'artifact' || this.artifactPicking || this.artifactRerolling) return;
     if (!this.game.artifactOffer.includes(id)) return;
     this.artifactPicking = true;
     this.audio.play('artifactPick');
@@ -520,6 +554,7 @@ export class App {
     write(STORAGE_KEYS.lastHero, heroId);
     this.hud = null;
     this.artifactPicking = false;
+    this.artifactRerolling = false;
     this.lastResult = null;
     this.lastNewRecord = false;
     this.audio.setDucked(false);
@@ -614,6 +649,13 @@ export class App {
     el.style.setProperty('--attr-color', attr.color);
     el.innerHTML = `<span class="toast-ic toast-ic--ability">${ability.icon}</span><div class="toast-body"><em>Новая способность · ${attr.name} ${ability.threshold}</em><strong>${ability.name}</strong><span>${ability.description}</span></div>`;
     this.pushToast(el, 4200);
+  }
+
+  private showRerollToast(total: number): void {
+    const el = document.createElement('div');
+    el.className = 'toast toast--reroll';
+    el.innerHTML = `<span class="toast-ic toast-ic--reroll">↻</span><div class="toast-body"><em>Бесконечная ночь · каждые 2 минуты</em><strong>Реролл +1</strong><span>Доступно перевыборов карточек артефактов: ${total}.</span></div>`;
+    this.pushToast(el, 3600);
   }
 
   private showArtifactToast(artifact: ArtifactDef | null, source: string, count: number): void {
