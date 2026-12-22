@@ -4,11 +4,12 @@ import { Input } from './game/input';
 import { HEROES, HERO_LIST } from './game/heroes';
 import { ATTR_DEFS, getUnlockedAbilityIds } from './game/upgrades';
 import { STORAGE_KEYS, HERO_IDS, STORY_WAVE_COUNT } from './game/constants';
-import type { AbilityDef, AnyEnemyKind, ArtifactDef, AttrId, HeroId, ModeId, RunStats } from './game/types';
+import type { AbilityDef, AnyEnemyKind, ArtifactDef, ArtifactId, AttrId, HeroId, ModeId, RunStats } from './game/types';
 import { drawHeroPortrait } from './game/render/heroArt';
 import { drawEnemyPortrait } from './game/render/enemyArt';
 import { HudController } from './ui/hud';
 import {
+  artifactChoiceTemplate,
   bestiaryTemplate,
   formatScore,
   heroDetailHtml,
@@ -73,6 +74,7 @@ export class App {
   lastNewRecord = false;
 
   private hud: HudController | null = null;
+  private artifactPicking = false;
   private returnScreen: 'menu' | 'hero-select' = 'menu';
   private lastPortraitAt = 0;
   private readonly uiRoot: HTMLElement;
@@ -146,6 +148,19 @@ export class App {
         this.hud.update();
       }
     });
+    this.game.on('artifactChoice', (p) => {
+      if (this.screen === 'game' && this.hud) {
+        this.artifactPicking = false;
+        this.hud.modalRoot.innerHTML = artifactChoiceTemplate(p);
+      }
+    });
+    this.game.on('artifactResolved', () => {
+      if (this.screen === 'game' && this.hud) {
+        this.artifactPicking = false;
+        this.hud.modalRoot.innerHTML = '';
+        this.hud.update();
+      }
+    });
     this.game.on('ability', (p) => {
       if (this.screen === 'game') this.showAbilityToast(p.ability);
     });
@@ -184,6 +199,16 @@ export class App {
         if (idx >= 0 && idx < this.game.levelUpChoices.length) {
           e.preventDefault();
           this.pickAttr(this.game.levelUpChoices[idx]);
+        }
+        return;
+      }
+      if (st === 'artifact') {
+        let idx = -1;
+        if (e.code.startsWith('Digit')) idx = Number(e.code.slice(5)) - 1;
+        else if (e.code.startsWith('Numpad')) idx = Number(e.code.slice(6)) - 1;
+        if (idx >= 0 && idx < this.game.artifactOffer.length) {
+          e.preventDefault();
+          this.pickArtifact(this.game.artifactOffer[idx]);
         }
         return;
       }
@@ -306,6 +331,11 @@ export class App {
           if (attr) this.pickAttr(attr);
           break;
         }
+        case 'pick-artifact': {
+          const artifactId = target.dataset.artifact as ArtifactId | undefined;
+          if (artifactId) this.pickArtifact(artifactId, target);
+          break;
+        }
         default:
           break;
       }
@@ -316,6 +346,44 @@ export class App {
     if (this.screen !== 'game' || this.game.state !== 'levelup') return;
     this.audio.play('uiClick');
     this.game.chooseAttribute(attr);
+  }
+
+  /** Выбор артефакта: короткая торжественная анимация карточки, затем выдача. */
+  private pickArtifact(id: ArtifactId, card?: HTMLElement): void {
+    if (this.screen !== 'game' || this.game.state !== 'artifact' || this.artifactPicking) return;
+    if (!this.game.artifactOffer.includes(id)) return;
+    this.artifactPicking = true;
+    this.audio.play('artifactPick');
+    const root = this.hud?.modalRoot;
+    const modal = root?.querySelector<HTMLElement>('.artifact-modal');
+    const chosen =
+      card ??
+      root?.querySelector<HTMLElement>(`.artifact-choice-card[data-artifact="${id}"]`) ??
+      undefined;
+    if (modal) modal.classList.add('is-picking');
+    if (root) {
+      root.querySelectorAll<HTMLElement>('.artifact-choice-card').forEach((el) => {
+        if (el === chosen) el.classList.add('is-chosen');
+        else el.classList.add('is-dimmed');
+      });
+    }
+    if (chosen) {
+      // Взрыв искр из выбранной карточки
+      const burst = document.createElement('span');
+      burst.className = 'artifact-pick-burst';
+      burst.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < 14; i++) {
+        const spark = document.createElement('i');
+        spark.style.setProperty('--a', `${(i / 14) * 360}deg`);
+        spark.style.setProperty('--dist', `${70 + (i % 4) * 22}px`);
+        burst.appendChild(spark);
+      }
+      chosen.appendChild(burst);
+    }
+    window.setTimeout(() => {
+      this.artifactPicking = false;
+      this.game.chooseArtifact(id);
+    }, 430);
   }
 
   private selectHero(heroId: HeroId): void {
@@ -451,6 +519,7 @@ export class App {
     this.mode = mode;
     write(STORAGE_KEYS.lastHero, heroId);
     this.hud = null;
+    this.artifactPicking = false;
     this.lastResult = null;
     this.lastNewRecord = false;
     this.audio.setDucked(false);

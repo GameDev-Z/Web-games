@@ -512,32 +512,86 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       return {
         level: g.player.level,
         artifacts: [...g.player.artifacts],
+        offer: [...g.artifactOffer],
         state: g.state,
-        choicesCount: g.levelUpChoices.length,
+        choicesCount: g.artifactOffer.length,
       };
     });
     expect(milestone.level).toBeGreaterThanOrEqual(10);
-    expect(milestone.artifacts).toHaveLength(1);
-    expect(milestone.state).toBe('running');
-    await expect(page.locator('.toast--artifact')).toContainText('Артефакт · награда за уровень');
-    await expect(page.locator('.toast--artifact')).toContainText('1/20');
-    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 1/20');
-    const firstArtifact = milestone.artifacts[0];
+    expect(milestone.state).toBe('artifact');
+    expect(milestone.artifacts).toHaveLength(0);
+    expect(milestone.choicesCount).toBe(3);
+    expect(new Set(milestone.offer).size).toBe(3);
 
-    // Артефакт, выпавший с минибосса, лежит на земле и подбирается
+    // Величественное окно выбора из трёх карточек
+    await expect(page.locator('.modal-backdrop--artifact')).toBeVisible();
+    await expect(page.locator('.artifact-modal .artifact-head')).toContainText('Награда за уровень');
+    await expect(page.locator('.artifact-modal .artifact-head')).toContainText('Дар за новый уровень');
+    await expect(page.locator('.artifact-modal .artifact-meta')).toContainText('Сила артефактов ×');
+    await expect(page.locator('.artifact-choice-card')).toHaveCount(3);
+    await expect(page.locator('.artifact-choice-card .artifact-choice-rarity')).toHaveCount(3);
+    await expect(page.locator('.artifact-choice-card .artifact-choice-category')).toHaveCount(3);
+    await expect(page.locator('.artifact-choice-card .artifact-choice-medallion')).toHaveCount(3);
+    await expect(page.locator('.artifact-choice-card .artifact-choice-effect')).toHaveCount(3);
+    await expect(page.locator('.artifact-choice-card .artifact-choice-flavor')).toHaveCount(3);
+    await expect(page.locator('.artifact-choice-card .artifact-choice-pick')).toHaveCount(3);
+    const offerIds = await page.locator('.artifact-choice-card').evaluateAll((cards) => cards.map((c) => (c as HTMLElement).dataset.artifact));
+    expect(offerIds).toEqual(milestone.offer);
+
+    // Клик по карточке: сначала спецэффект выбора, затем выдача артефакта
+    const firstArtifact = milestone.offer[1];
+    await page.locator(`.artifact-choice-card[data-artifact="${firstArtifact}"]`).click();
+    await expect(page.locator('.artifact-choice-card.is-chosen')).toHaveCount(1);
+    await expect(page.locator('.artifact-choice-card.is-dimmed')).toHaveCount(2);
+    expect(await page.locator('.artifact-choice-card.is-chosen .artifact-pick-burst').count()).toBe(1);
+    await page.waitForTimeout(700);
+    await expect(page.locator('.modal-backdrop--artifact')).toHaveCount(0);
+    const afterFirst = await page.evaluate(() => {
+      const g = window.__game;
+      return { state: g.state, artifacts: [...g.player.artifacts], offer: [...g.artifactOffer] };
+    });
+    expect(afterFirst.state).toBe('running');
+    expect(afterFirst.artifacts).toEqual([firstArtifact]);
+    expect(afterFirst.offer).toEqual([]);
+    await expect(page.locator('.toast--artifact').last()).toContainText('Артефакт · награда за уровень');
+    await expect(page.locator('.toast--artifact').last()).toContainText('1/20');
+    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 1/20');
+
+    // Реликвия с минибосса лежит на земле; при подборе открывается выбор из трёх карточек
     const pickup = await page.evaluate(async () => {
       const g = window.__game;
       g.player.invuln = 9999;
       g.spawnArtifactPickup(g.player.x + 54, g.player.y + 16);
-      const dropped = g.pickups.filter((p) => p.artifactId).map((p) => p.artifactId);
+      const dropped = g.pickups.filter((p) => p.artifactReward).length;
       await new Promise((r) => setTimeout(r, 850));
-      return { dropped, artifacts: [...g.player.artifacts] };
+      return { dropped, artifacts: [...g.player.artifacts], state: g.state, offer: [...g.artifactOffer] };
     });
-    expect(pickup.dropped).toHaveLength(1);
-    expect(pickup.artifacts).toHaveLength(2);
-    expect(pickup.artifacts).toContain(pickup.dropped[0]);
-    expect(pickup.artifacts[0]).toBe(firstArtifact);
+    expect(pickup.dropped).toBe(1);
+    expect(pickup.artifacts).toEqual([firstArtifact]);
+    expect(pickup.state).toBe('artifact');
+    expect(pickup.offer).toHaveLength(3);
+    expect(pickup.offer).not.toContain(firstArtifact);
+    await expect(page.locator('.modal-backdrop--artifact')).toBeVisible();
+    await expect(page.locator('.artifact-modal .artifact-head')).toContainText('Добыча с минибосса');
+    await expect(page.locator('.artifact-modal .artifact-head')).toContainText('Трофей поверженного владыки');
+    await expect(page.locator('.artifact-choice-card')).toHaveCount(3);
+
+    // Выбор второй карточки с клавиатуры (клавиша 2)
+    const secondArtifact = pickup.offer[1];
+    await page.keyboard.press('2');
+    await expect(page.locator(`.artifact-choice-card[data-artifact="${secondArtifact}"].is-chosen`)).toHaveCount(1);
+    await page.waitForTimeout(700);
+    await expect(page.locator('.modal-backdrop--artifact')).toHaveCount(0);
+    const afterPickup = await page.evaluate(() => {
+      const g = window.__game;
+      return { state: g.state, artifacts: [...g.player.artifacts] };
+    });
+    expect(afterPickup.state).toBe('running');
+    expect(afterPickup.artifacts).toHaveLength(2);
+    expect(afterPickup.artifacts).toContain(firstArtifact);
+    expect(afterPickup.artifacts).toContain(secondArtifact);
     await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 2/20');
+    await expect(page.locator('.toast--artifact').last()).toContainText('добыча с минибосса');
 
     // «Второе сердце» спасает от смертельного удара
     const revived = await page.evaluate(() => {
@@ -573,7 +627,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     });
     await expect(page.locator('.screen--defeat')).toBeVisible();
     await expect(page.locator('.screen--defeat')).toContainText('Артефакты (');
-    expect(await page.locator('.result-artifacts .result-artifact').count()).toBeGreaterThanOrEqual(3);
+    expect(await page.locator('.result-artifacts .result-artifact').count()).toBeGreaterThanOrEqual(2);
     const result = await page.evaluate(() => ({ artifacts: window.__app.lastResult?.artifacts ?? [] }));
     expect(result.artifacts).toContain('second_heart');
   });
@@ -639,11 +693,33 @@ test.describe('СУМРАК — ключевые сценарии', () => {
         g.miniboss.y = g.player.y + 18;
         g.damageEnemy(g.miniboss, 999999, g.player.x, g.player.y, { source: 'ability', element: 'fire' });
       }
-      // Оставляем только артефакт и лечебные искры, чтобы не открывать окно уровня
-      g.pickups = g.pickups.filter((pk) => pk.artifactId || pk.heal > 0);
+      // Оставляем только реликвию и лечебные искры, чтобы не открывать окно уровня
+      g.pickups = g.pickups.filter((pk) => pk.artifactReward || pk.heal > 0);
     });
     await expect(page.locator('.toast-layer')).toContainText('МИНИБОСС ПОВЕРЖЕН');
-    await page.waitForTimeout(850);
+    await page.waitForTimeout(900);
+    const beforeChoice = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        miniboss: g.miniboss,
+        artifacts: [...g.player.artifacts],
+        offer: [...g.artifactOffer],
+        bossBarHidden: (document.querySelector('[data-hud="boss-wrap"]') as HTMLElement).hidden,
+        state: g.state,
+      };
+    });
+    expect(beforeChoice.miniboss).toBeNull();
+    expect(beforeChoice.artifacts).toHaveLength(0);
+    expect(beforeChoice.state).toBe('artifact');
+    expect(beforeChoice.offer).toHaveLength(3);
+    expect(beforeChoice.bossBarHidden).toBe(true);
+    await expect(page.locator('.modal-backdrop--artifact')).toBeVisible();
+    await expect(page.locator('.artifact-modal .artifact-head')).toContainText('Добыча с минибосса');
+    await expect(page.locator('.artifact-choice-card')).toHaveCount(3);
+
+    // Выбираем артефакт с минибосса
+    await page.locator('.artifact-choice-card').first().click();
+    await page.waitForTimeout(700);
     const after = await page.evaluate(() => {
       const g = window.__game;
       return {
@@ -653,7 +729,6 @@ test.describe('СУМРАК — ключевые сценарии', () => {
         hudArtifacts: document.querySelector('[data-hud="artifacts"]')?.textContent,
         bossBarHidden: (document.querySelector('[data-hud="boss-wrap"]') as HTMLElement).hidden,
         state: g.state,
-        scoreBefore: g.liveScore,
       };
     });
     expect(after.miniboss).toBeNull();

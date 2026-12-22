@@ -37,12 +37,18 @@ export type ArtifactId =
   | 'toxic_tooth'
   | 'second_heart';
 
+export type ArtifactRarity = 'rare' | 'epic' | 'legendary';
+
 export interface ArtifactDef {
   id: ArtifactId;
   name: string;
   /** Эмодзи-иконка для UI и всплывающих уведомлений */
   icon: string;
   color: string;
+  /** Редкость для величия карточек выбора */
+  rarity: ArtifactRarity;
+  /** Короткая тематическая категория («Пламя», «Ветер», «Жизнь»...) */
+  category: string;
   description: string;
   flavor: string;
 }
@@ -72,7 +78,7 @@ export type AnyEnemyKind = EnemyKind | BossKind | MiniBossKind;
 
 export type AttackType = 'bolt' | 'bomb' | 'shard' | 'slash' | 'chain';
 
-export type GameState = 'idle' | 'running' | 'levelup' | 'paused' | 'victory' | 'defeat';
+export type GameState = 'idle' | 'running' | 'levelup' | 'artifact' | 'paused' | 'victory' | 'defeat';
 
 export type ProjectileKind =
   | 'bolt'
@@ -503,8 +509,8 @@ export interface Pickup {
   anim: number;
   seed: number;
   heal: number;
-  /** Если задано — это выпавший артефакт, а не искра опыта */
-  artifactId?: ArtifactId;
+  /** Если true — это выпавшая с минибосса реликвия, дающая выбор артефакта */
+  artifactReward?: boolean;
 }
 
 export interface Hazard {
@@ -654,6 +660,17 @@ export interface ArtifactGrantedPayload {
   count: number;
 }
 
+export interface ArtifactChoicePayload {
+  choices: ArtifactId[];
+  source: 'level' | 'miniboss';
+  /** Сколько артефактов уже собрано до выбора */
+  count: number;
+  /** Всего артефактов в коллекции (20) */
+  total: number;
+  /** Текущая сила артефактов (Удача + «Счастливая монетка») */
+  power: number;
+}
+
 export interface GameEvents {
   levelup: LevelUpPayload;
   levelupResolved: { level: number; remaining: number };
@@ -662,6 +679,8 @@ export interface GameEvents {
   bossSpawn: BossSpawnPayload;
   bossDefeated: { loop: number };
   artifact: ArtifactGrantedPayload;
+  artifactChoice: ArtifactChoicePayload;
+  artifactResolved: { remaining: number };
   victory: RunStats;
   defeat: RunStats;
   stateChanged: GameState;

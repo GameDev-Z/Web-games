@@ -3,6 +3,8 @@ import {
   ARTIFACTS,
   ARTIFACT_IDS,
   ARTIFACT_LIST,
+  ARTIFACT_RARITY_LABEL,
+  artifactChoices,
   artifactPotency,
   getArtifact,
   rollArtifact,
@@ -33,9 +35,42 @@ describe('artifact collection', () => {
       expect(artifact.description.length).toBeGreaterThan(12);
       expect(artifact.flavor.length).toBeGreaterThan(10);
       expect(artifact.color).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(['rare', 'epic', 'legendary']).toContain(artifact.rarity);
+      expect(ARTIFACT_RARITY_LABEL[artifact.rarity].length).toBeGreaterThan(4);
+      expect(artifact.category.length).toBeGreaterThanOrEqual(2);
       expect(getArtifact(artifact.id)).toBe(artifact);
       expect(ARTIFACTS[artifact.id]).toBe(artifact);
     }
+    // Все три редкости представлены (для величия карточек)
+    const rarities = ARTIFACT_LIST.map((a) => a.rarity);
+    expect(rarities.filter((r) => r === 'rare')).toHaveLength(8);
+    expect(rarities.filter((r) => r === 'epic')).toHaveLength(7);
+    expect(rarities.filter((r) => r === 'legendary')).toHaveLength(5);
+  });
+
+  it('offers exactly three distinct unowned artifacts for the choice modal', () => {
+    const rng = new RNG(9001);
+    const seenFirst = new Set<ArtifactId>();
+    for (let run = 0; run < 30; run++) {
+      const offer = artifactChoices([], rng);
+      expect(offer).toHaveLength(3);
+      expect(new Set(offer.map((a) => a.id)).size).toBe(3);
+      seenFirst.add(offer[0].id);
+      // Предложение не зависит от уже собранных артефактов
+      const owned: ArtifactId[] = ['ember', 'second_heart', 'wind_feather'];
+      const filtered = artifactChoices(owned, rng);
+      expect(filtered).toHaveLength(3);
+      for (const a of filtered) expect(owned).not.toContain(a.id);
+    }
+    expect(seenFirst.size).toBeGreaterThan(5);
+    // Когда осталось меньше трёх — показываем сколько есть
+    const almostAll = ARTIFACT_LIST.slice(0, 18).map((a) => a.id);
+    const lastTwo = artifactChoices(almostAll, rng);
+    expect(lastTwo).toHaveLength(2);
+    expect(new Set(lastTwo.map((a) => a.id))).toEqual(new Set(ARTIFACT_LIST.slice(18).map((a) => a.id)));
+    const oneLeft = artifactChoices(ARTIFACT_LIST.slice(0, 19).map((a) => a.id), rng);
+    expect(oneLeft).toHaveLength(1);
+    expect(artifactChoices([...ARTIFACT_IDS], rng)).toEqual([]);
   });
 
   it('rolls only unowned artifacts and returns null when all 20 are collected', () => {
