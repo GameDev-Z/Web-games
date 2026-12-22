@@ -1,4 +1,4 @@
-import { ATTR_IDS, ATTR_MAX, ATTR_MIN, CORE_ATTR_IDS } from './constants';
+import { ATTR_IDS, ATTR_MAX, ATTR_MIN } from './constants';
 import {
   getHeroThresholdStatus,
   getNewlyUnlockedHeroAbilities,
@@ -18,52 +18,14 @@ import type {
   ElementId,
   HeroDef,
   HeroId,
+  SupportPulseSpec,
 } from './types';
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Семь атрибутов: четыре «героических» (пороги 3/6/10) и три пассивных
+//  Семь атрибутов: у каждого пороги 3 / 6 / 10 с уникальными способностями
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const CORE_THRESHOLDS = [3, 6, 10] as const;
-
-const PASSIVE_ATTRS: AttrDef[] = [
-  {
-    id: 'element',
-    name: 'Стихия',
-    short: 'СТИ',
-    tagline: 'Сильнее стихийный урон и эффекты',
-    perPoint: '+7% стихийного урона',
-    icon: '❂',
-    color: '#ffb347',
-    passive: true,
-    passiveHint: 'Усиливает стихийный урон героя и силу накладываемых эффектов: поджога, замедления, шока и отравления. Не открывает способностей — только растёт сила.',
-    thresholds: [],
-  },
-  {
-    id: 'resilience',
-    name: 'Стойкость',
-    short: 'СТО',
-    tagline: 'Меньше урона от стихий и атак',
-    perPoint: '+2,2% сопротивление стихиям, +1% броня',
-    icon: '⬢',
-    color: '#5fe3c0',
-    passive: true,
-    passiveHint: 'Снижает урон от огня, льда, молний и яда врагов, а также немного уменьшает любой входящий урон. Не открывает способностей — только защита.',
-    thresholds: [],
-  },
-  {
-    id: 'luck',
-    name: 'Удача',
-    short: 'УДЧ',
-    tagline: 'Чаще криты и сильнее артефакты',
-    perPoint: '+2,5% шанс крита, +4% сила артефактов',
-    icon: '☘',
-    color: '#ff8fc7',
-    passive: true,
-    passiveHint: 'Повышает шанс критического удара и усиливает эффекты всех найденных артефактов. Не открывает способностей — только удача.',
-    thresholds: [],
-  },
-];
 
 export const ATTR_DEFS: Record<AttrId, AttrDef> = {
   power: {
@@ -106,14 +68,40 @@ export const ATTR_DEFS: Record<AttrId, AttrDef> = {
     color: '#c49bff',
     thresholds: [...CORE_THRESHOLDS],
   },
-  element: PASSIVE_ATTRS[0],
-  resilience: PASSIVE_ATTRS[1],
-  luck: PASSIVE_ATTRS[2],
+  element: {
+    id: 'element',
+    name: 'Стихия',
+    short: 'СТИ',
+    tagline: 'Стихии оружия и поддержка',
+    perPoint: '+7% стихийного урона',
+    icon: '❂',
+    color: '#ffb347',
+    thresholds: [...CORE_THRESHOLDS],
+  },
+  resilience: {
+    id: 'resilience',
+    name: 'Стойкость',
+    short: 'СТО',
+    tagline: 'Щиты и защита от статусов',
+    perPoint: '+2,2% сопротивление стихиям, +1% броня',
+    icon: '⬢',
+    color: '#5fe3c0',
+    thresholds: [...CORE_THRESHOLDS],
+  },
+  luck: {
+    id: 'luck',
+    name: 'Удача',
+    short: 'УДЧ',
+    tagline: 'Подарки, ускорение и криты',
+    perPoint: '+2,5% шанс крита, +4% сила артефактов',
+    icon: '☘',
+    color: '#ff8fc7',
+    thresholds: [...CORE_THRESHOLDS],
+  },
 };
 
 export const ATTR_LIST: AttrDef[] = ATTR_IDS.map((id) => ATTR_DEFS[id]);
-export const CORE_ATTR_LIST: AttrDef[] = CORE_ATTR_IDS.map((id) => ATTR_DEFS[id]);
-export const PASSIVE_ATTR_LIST: AttrDef[] = PASSIVE_ATTRS;
+export const CORE_ATTR_LIST: AttrDef[] = ATTR_LIST;
 
 export { heroAbilityCount };
 
@@ -189,8 +177,10 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
     storm: elemBase,
     poison: elemBase,
   };
-  // Герой лучше владеет своей стихией
-  elementMult[hero.element] += 0.15;
+  // Врождённая стихия есть только у магов; немаги начинают с физического оружия
+  if (hero.element !== 'physical') {
+    elementMult[hero.element] += 0.15;
+  }
 
   let maxHpMult = 1;
 
@@ -207,6 +197,14 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
     damageTakenMult: (hero.id === 'bum' ? 0.82 : 1) * (1 - 0.01 * (res - 1)),
     elementResist: 0.022 * (res - 1),
     elementMult,
+    weaponInfusions: [],
+    statusDurationBonus: 0,
+    bombStunDuration: 0,
+    weaponStunChance: 0,
+    weaponStunDuration: 0,
+    statusResist: 0,
+    supportPulses: [],
+    chillAura: null,
     critChance: 0.025 * (lk - 1) + (hero.id === 'iskra' ? 0.18 : 0),
     critMult: 2.0,
     extraProjectiles: 0,
@@ -242,6 +240,15 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
     frostBeads: false,
     toxicTooth: false,
     secondHeart: false,
+  };
+
+  const addInfusion = (elementId: ElementId): void => {
+    if (elementId !== 'physical' && !stats.weaponInfusions.includes(elementId)) {
+      stats.weaponInfusions.push(elementId);
+    }
+  };
+  const addPulse = (id: string, pulse: Omit<SupportPulseSpec, 'id'>): void => {
+    stats.supportPulses.push({ id, ...pulse });
   };
 
   // ── Общие для всех героев пороги Ловкости и Живучести ──────────────────────
@@ -300,6 +307,24 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
       if (ar >= 10) {
         stats.periodicNova = { interval: 9, radius: 420, damage: 46, element: 'fire', color: '#ff8a3d', kind: 'fire' };
       }
+      // Стихия — стихийные части оружия
+      if (el >= 3) addInfusion('fire');
+      if (el >= 6) addInfusion('poison');
+      if (el >= 10) {
+        addInfusion('storm');
+        stats.statusDurationBonus += 0.3;
+      }
+      // Стойкость — щиты и защита от статусов
+      if (res >= 3) addPulse('iskra:resilience:3', { kind: 'barrier', interval: 12, amount: 0.15, color: '#ffd15c', label: 'Искровой щит' });
+      if (res >= 6) {
+        stats.statusResist += 0.4;
+        addPulse('iskra:resilience:6', { kind: 'cleanse', interval: 9, color: '#8fe0ff', label: 'Звёздная закалка' });
+      }
+      if (res >= 10) addPulse('iskra:resilience:10', { kind: 'barrier', interval: 16, amount: 0.32, color: '#ffb347', label: 'Солнечный бастион' });
+      // Удача — подарки, ускорение и джекпот
+      if (lk >= 3) addPulse('iskra:luck:3', { kind: 'gift', interval: 15, amount: 0.08, color: '#ffe27a', label: 'Звёздный подарок' });
+      if (lk >= 6) addPulse('iskra:luck:6', { kind: 'haste', interval: 18, factor: 1.25, duration: 4, color: '#ffe27a', label: 'Попутный ветер' });
+      if (lk >= 10) addPulse('iskra:luck:10', { kind: 'jackpot', interval: 16, amount: 0.1, factor: 1.3, duration: 3.5, color: '#ffd15c', label: 'Падающая звезда' });
       break;
     }
 
@@ -338,6 +363,24 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
       if (ar >= 10) {
         stats.periodicNova = { interval: 9, radius: 420, damage: 52, element: 'fire', color: '#ff8a3d', kind: 'fire' };
       }
+      // Стихия — стихийные части бомб
+      if (el >= 3) addInfusion('fire');
+      if (el >= 6) addInfusion('poison');
+      if (el >= 10) {
+        addInfusion('storm');
+        stats.bombStunDuration = Math.max(stats.bombStunDuration, 0.35);
+      }
+      // Стойкость — щиты и защита от статусов
+      if (res >= 3) addPulse('bum:resilience:3', { kind: 'barrier', interval: 14, amount: 0.2, color: '#f2a65a', label: 'Медвежья шкура' });
+      if (res >= 6) {
+        stats.statusResist += 0.45;
+        addPulse('bum:resilience:6', { kind: 'cleanse', interval: 9, color: '#ffd15c', label: 'Упрямый характер' });
+      }
+      if (res >= 10) addPulse('bum:resilience:10', { kind: 'barrier', interval: 17, amount: 0.38, color: '#ffb347', label: 'Несокрушимая туша' });
+      // Удача — подарки, ускорение и джекпот
+      if (lk >= 3) addPulse('bum:luck:3', { kind: 'gift', interval: 16, amount: 0.09, color: '#ffd15c', label: 'Медовый гостинец' });
+      if (lk >= 6) addPulse('bum:luck:6', { kind: 'haste', interval: 20, factor: 1.3, duration: 4, color: '#ffb347', label: 'Медвежий разгон' });
+      if (lk >= 10) addPulse('bum:luck:10', { kind: 'jackpot', interval: 17, amount: 0.12, factor: 1.3, duration: 4, color: '#ffd15c', label: 'Бочка удачи' });
       break;
     }
 
@@ -396,6 +439,29 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
           slowDuration: 2.2,
         };
       }
+      // Стихия — усиление стужи и морозные волны (без урона)
+      if (el >= 3) {
+        stats.slowPower += 0.12;
+        stats.statusDurationBonus += 0.25;
+      }
+      if (el >= 6) {
+        addPulse('vyuga:element:6', { kind: 'slowNova', interval: 7, radius: 175, factor: 0.55, duration: 2, color: '#8fe0ff', label: 'Морозная завеса' });
+      }
+      if (el >= 10) {
+        stats.slowPower += 0.1;
+        stats.chillAura = { radius: 130, factor: 0.75, color: '#8fe0ff' };
+      }
+      // Стойкость — щиты и защита от статусов
+      if (res >= 3) addPulse('vyuga:resilience:3', { kind: 'barrier', interval: 12, amount: 0.15, color: '#8fe0ff', label: 'Ледяной покров' });
+      if (res >= 6) {
+        stats.statusResist += 0.45;
+        addPulse('vyuga:resilience:6', { kind: 'cleanse', interval: 8.5, color: '#c9f5ff', label: 'Хрустальная ясность' });
+      }
+      if (res >= 10) addPulse('vyuga:resilience:10', { kind: 'barrier', interval: 16, amount: 0.34, color: '#9fe9ff', label: 'Айсберг' });
+      // Удача — подарки, ускорение и джекпот
+      if (lk >= 3) addPulse('vyuga:luck:3', { kind: 'gift', interval: 15, amount: 0.08, color: '#9fe9ff', label: 'Снежный кристалл' });
+      if (lk >= 6) addPulse('vyuga:luck:6', { kind: 'haste', interval: 18, factor: 1.25, duration: 4, color: '#8fe0ff', label: 'Северный ветер' });
+      if (lk >= 10) addPulse('vyuga:luck:10', { kind: 'jackpot', interval: 16, amount: 0.1, factor: 1.3, duration: 3.5, color: '#a7e6ff', label: 'Метелица удачи' });
       break;
     }
 
@@ -453,6 +519,25 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
           stunDuration: 0.9,
         };
       }
+      // Стихия — стихийные части серпа
+      if (el >= 3) addInfusion('poison');
+      if (el >= 6) addInfusion('frost');
+      if (el >= 10) {
+        addInfusion('storm');
+        stats.weaponStunChance = Math.max(stats.weaponStunChance, 0.2);
+        stats.weaponStunDuration = Math.max(stats.weaponStunDuration, 0.45);
+      }
+      // Стойкость — щиты и защита от статусов
+      if (res >= 3) addPulse('klyk:resilience:3', { kind: 'barrier', interval: 13, amount: 0.18, color: '#b9ef5a', label: 'Волчья шкура' });
+      if (res >= 6) {
+        stats.statusResist += 0.4;
+        addPulse('klyk:resilience:6', { kind: 'cleanse', interval: 9, color: '#c8f57a', label: 'Дикий инстинкт' });
+      }
+      if (res >= 10) addPulse('klyk:resilience:10', { kind: 'barrier', interval: 16, amount: 0.36, color: '#b9ef5a', label: 'Сердце вожака' });
+      // Удача — подарки, ускорение и джекпот
+      if (lk >= 3) addPulse('klyk:luck:3', { kind: 'gift', interval: 14, amount: 0.08, color: '#b9ef5a', label: 'Запасной кусок' });
+      if (lk >= 6) addPulse('klyk:luck:6', { kind: 'haste', interval: 17, factor: 1.25, duration: 3.5, color: '#b9ef5a', label: 'Охотничий азарт' });
+      if (lk >= 10) addPulse('klyk:luck:10', { kind: 'jackpot', interval: 15, amount: 0.11, factor: 1.32, duration: 3.5, color: '#d7f58a', label: 'Лунный фарт' });
       break;
     }
 
@@ -500,6 +585,26 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
           stunDuration: 0.25,
         };
       }
+      // Стихия — усиление шока и громовые ловушки (без урона)
+      if (el >= 3) {
+        stats.statusDurationBonus += 0.5;
+      }
+      if (el >= 10) {
+        addPulse('molfar:element:10', { kind: 'stunNova', interval: 8.5, radius: 230, duration: 0.8, color: '#ffe27a', label: 'Грозовая клетка' });
+      } else if (el >= 6) {
+        addPulse('molfar:element:6', { kind: 'stunNova', interval: 7, radius: 260, duration: 0.5, targets: 3, color: '#ffe27a', label: 'Громоотвод-ловушка' });
+      }
+      // Стойкость — щиты и защита от статусов
+      if (res >= 3) addPulse('molfar:resilience:3', { kind: 'barrier', interval: 12, amount: 0.16, color: '#ffe27a', label: 'Электрический контур' });
+      if (res >= 6) {
+        stats.statusResist += 0.45;
+        addPulse('molfar:resilience:6', { kind: 'cleanse', interval: 8.5, color: '#fff1a8', label: 'Заземление' });
+      }
+      if (res >= 10) addPulse('molfar:resilience:10', { kind: 'barrier', interval: 16, amount: 0.34, color: '#ffe27a', label: 'Грозовой бастион' });
+      // Удача — подарки, ускорение и джекпот
+      if (lk >= 3) addPulse('molfar:luck:3', { kind: 'gift', interval: 15, amount: 0.08, color: '#ffe27a', label: 'Заряженный талисман' });
+      if (lk >= 6) addPulse('molfar:luck:6', { kind: 'haste', interval: 19, factor: 1.28, duration: 4, color: '#ffe27a', label: 'Вихрь мыслей' });
+      if (lk >= 10) addPulse('molfar:luck:10', { kind: 'jackpot', interval: 16, amount: 0.1, factor: 1.3, duration: 3.5, color: '#fff1a8', label: 'Колесо грозы' });
       break;
     }
   }
@@ -552,6 +657,9 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
   stats.elementResist = Math.max(0, Math.min(0.7, stats.elementResist));
   stats.dashCooldownMult = Math.max(0.4, stats.dashCooldownMult);
   stats.lifesteal = Math.min(0.35, stats.lifesteal);
+  stats.statusResist = Math.max(0, Math.min(0.75, stats.statusResist));
+  stats.statusDurationBonus = Math.max(0, Math.min(0.8, stats.statusDurationBonus));
+  stats.slowPower = Math.max(0, Math.min(0.35, stats.slowPower));
 
   stats.maxHp = Math.round((hero.baseHp + 10 * (v - 1)) * maxHpMult * (stats.phoenix ? 1.25 : 1));
   return stats;

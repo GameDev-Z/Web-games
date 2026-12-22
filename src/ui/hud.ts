@@ -125,7 +125,8 @@ export class HudController {
     this.bossPhase = this.els['boss-phase'];
 
     this.els['hero-name'].textContent = game.hero.name;
-    this.els['hero-title'].innerHTML = `${game.hero.title} <b class="hud-elem" style="--elem-color:${game.hero.elementColor}">${game.hero.elementName}</b>`;
+    const elemBadge = game.hero.element === 'physical' ? 'Физ.' : game.hero.elementName;
+    this.els['hero-title'].innerHTML = `${game.hero.title} <b class="hud-elem" style="--elem-color:${game.hero.elementColor}">${elemBadge}</b>`;
 
     // Портрет в HUD
     const portrait = this.root.querySelector<HTMLCanvasElement>('[data-hud-portrait]');
@@ -266,11 +267,9 @@ export class HudController {
       const val = attrs[attr.id];
       const statuses = getThresholdStatus(heroId, attr.id, val);
       const nextIndex = statuses.findIndex((s) => !s.unlocked);
-      const title = attr.passive
-        ? `Пассивный атрибут: ${attr.perPoint}`
-        : `Пороги способностей: ${attr.thresholds.join(' / ')} — ${attr.name}`;
+      const title = `Пороги способностей: ${attr.thresholds.join(' / ')} — ${attr.name}`;
       return `
-        <div class="hud-attr-row ${val >= 10 ? 'is-max' : ''} ${attr.passive ? 'is-passive' : ''}" style="--attr-color:${attr.color}">
+        <div class="hud-attr-row ${val >= 10 ? 'is-max' : ''}" style="--attr-color:${attr.color}">
           <span class="hud-attr-icon">${attr.icon}</span>
           <span class="hud-attr-name">${attr.name}</span>
           <span class="hud-attr-track" title="${title}">

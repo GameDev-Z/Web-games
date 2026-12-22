@@ -109,9 +109,9 @@ describe('artifact collection', () => {
 describe('artifact effects in derived stats', () => {
   it('elemental artifacts boost only their element', () => {
     const base = deriveStats(HEROES.iskra, baseAttrs());
-    expect(base.elementMult.fire).toBeCloseTo(1.15);
+    expect(base.elementMult.fire).toBeCloseTo(1);
     const fire = deriveStats(HEROES.iskra, baseAttrs(), ['ember']);
-    expect(fire.elementMult.fire).toBeCloseTo(1.45);
+    expect(fire.elementMult.fire).toBeCloseTo(1.3);
     expect(fire.elementMult.frost).toBeCloseTo(1);
     const frost = deriveStats(HEROES.iskra, baseAttrs(), ['frost_vein']);
     expect(frost.elementMult.frost).toBeCloseTo(1.3);
@@ -123,12 +123,12 @@ describe('artifact effects in derived stats', () => {
 
   it('lucky coin amplifies other artifacts, but not itself', () => {
     const withEmber = deriveStats(HEROES.iskra, baseAttrs(), ['ember']);
-    expect(withEmber.elementMult.fire).toBeCloseTo(1.15 + 0.3);
+    expect(withEmber.elementMult.fire).toBeCloseTo(1 + 0.3);
     const withCoinAndEmber = deriveStats(HEROES.iskra, baseAttrs(), ['ember', 'lucky_coin']);
-    expect(withCoinAndEmber.elementMult.fire).toBeCloseTo(1.15 + 0.36);
+    expect(withCoinAndEmber.elementMult.fire).toBeCloseTo(1 + 0.36);
     // Удача 6 (+20% к артефактам)
     const lucky = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 1, 1, 6), ['ember']);
-    expect(lucky.elementMult.fire).toBeCloseTo(1.15 + 0.36);
+    expect(lucky.elementMult.fire).toBeCloseTo(1 + 0.36);
   });
 
   it('stat artifacts modify health, speed, crits, attack speed, area and pickup radius', () => {

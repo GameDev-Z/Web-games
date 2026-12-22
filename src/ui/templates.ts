@@ -178,7 +178,7 @@ export function menuTemplate(p: MenuParams): string {
         <div class="showcase-facts">
           <div class="fact fact--1"><strong>5</strong><span>героев</span></div>
           <div class="fact fact--2"><strong>15</strong><span>монстров</span></div>
-          <div class="fact fact--3"><strong>60</strong><span>способностей</span></div>
+          <div class="fact fact--3"><strong>105</strong><span>способностей</span></div>
         </div>
         <div class="showcase-caption"><span class="showcase-caption-line"></span> Ночь близко. Герои уже в сборе.</div>
       </div>
@@ -256,7 +256,11 @@ export function heroDetailHtml(heroId: HeroId, mode: ModeId): string {
         <h3>${hero.weaponName}</h3>
         <p>${hero.weaponDesc}</p>
         <div class="detail-tags">
-          <span class="detail-elem" style="--elem-color:${hero.elementColor}">${ELEMENTS[hero.element].icon} ${hero.elementName}: +15% урона и эффекты</span>
+          <span class="detail-elem" style="--elem-color:${hero.elementColor}">${
+            hero.element === 'physical'
+              ? `${ELEMENTS.physical.icon} Физическое оружие: стихии открываются через «Стихию»`
+              : `${ELEMENTS[hero.element].icon} ${hero.elementName}: +15% урона и эффекты`
+          }</span>
           ${hero.tags.map((t) => `<span>${t}</span>`).join('')}
         </div>
       </div>
@@ -278,7 +282,7 @@ export function heroDetailHtml(heroId: HeroId, mode: ModeId): string {
             </div>`;
           }).join('')}
         </div>
-        <p class="detail-note">Сила, Ловкость, Живучесть и Магия открывают уникальные способности героя на 3, 6 и 10. Стихия, Стойкость и Удача — пассивные.</p>
+        <p class="detail-note">Все семь атрибутов открывают уникальные способности героя на 3, 6 и 10 — всего 21 способность. У немагов оружие физическое, а стихии подключаются способностями атрибута «Стихия».</p>
       </div>
     </div>
     <div class="select-footer">
@@ -436,7 +440,7 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
           <ol class="flow-list">
             <li><strong>Собирай искры опыта</strong> из поверженных врагов — они летят к тебе сами, если подойти ближе.</li>
             <li><strong>Повышай уровень</strong> и выбирай одно из трёх очков среди семи атрибутов: Силы, Ловкости, Живучести, Магии, Стихии, Стойкости или Удачи.</li>
-            <li><strong>Открывай способности героя</strong> на 3, 6 и 10 очках Силы, Ловкости, Живучести и Магии — у каждого героя свои 12 способностей. Стихия, Стойкость и Удача дают только пассивные бонусы.</li>
+            <li><strong>Открывай способности героя</strong> на 3, 6 и 10 очках любого из семи атрибутов — у каждого героя свои 21 способность. Стихия подключает стихии к оружию и усиливает эффекты, Стойкость даёт щиты и защиту от статусов, Удача — подарки, ускорение и джекпоты.</li>
             <li><strong>Выбирай артефакты:</strong> каждые 10 уровней (10, 20, 30, 40) герой получает выбор одной из трёх величественных карточек артефактов. Каждые 4 минуты приходит минибосс и роняет реликвию — подбери её с земли и тоже выбери дар из трёх.</li>
             <li><strong>Следи за стихиями:</strong> у врагов есть слабости и сопротивления. Огонь поджигает, лёд замедляет, гроза шокирует, яд отравляет.</li>
             <li><strong>Сюжет:</strong> 12 волн за 5 минут, затем бой с Пожирателем Сумрака. Победа завершает забег рассветом.</li>
@@ -453,25 +457,20 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
       <h3 class="howto-subtitle">Семь атрибутов</h3>
       <div class="howto-attrs">
         ${ATTR_LIST.map((attr) => {
-          const core = !attr.passive;
-          return `<article class="howto-attr ${core ? 'is-core' : 'is-passive'}" style="--attr-color:${attr.color}">
+          return `<article class="howto-attr is-core" style="--attr-color:${attr.color}">
             <header class="howto-attr-head">
               <span class="howto-attr-ic">${attr.icon}</span>
               <div><h4>${attr.name}</h4><span>Каждый пункт: ${attr.perPoint}</span></div>
-              <span class="howto-attr-kind">${core ? 'способности 3 · 6 · 10' : 'пассивный'}</span>
+              <span class="howto-attr-kind">способности 3 · 6 · 10</span>
             </header>
-            ${
-              core
-                ? `<div class="howto-threshold-row">${(attr.thresholds as number[])
-                    .map((t) => `<span class="howto-threshold-pill">${t}</span>`)
-                    .join('')}<span>У каждого героя — свои три способности на этих порогах.</span></div>`
-                : `<p class="howto-attr-hint">${attr.passiveHint ?? ''}</p>`
-            }
+            <div class="howto-threshold-row">${(attr.thresholds as number[])
+              .map((t) => `<span class="howto-threshold-pill">${t}</span>`)
+              .join('')}<span>У каждого героя — свои три способности на этих порогах.</span></div>
           </article>`;
         }).join('')}
       </div>
       <h3 class="howto-subtitle">Уникальные способности героев</h3>
-      <p class="howto-lead-small">У каждого героя 12 своих способностей: по три на Силу, Ловкость, Живучесть и Магию. Разверни карточку, чтобы изучить набор.</p>
+      <p class="howto-lead-small">У каждого героя 21 своя способность: по три на каждый из семи атрибутов. Разверни карточку, чтобы изучить набор.</p>
       <div class="hero-abilities-grid">
         ${HERO_LIST.map((hero) => {
           const list = getHeroAbilities(hero.id);
@@ -479,7 +478,7 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
             <summary>
               <span class="ha-avatar" style="--hc:${hero.colors.ui}">${hero.name.slice(0, 1)}</span>
               <span class="ha-title"><strong>${hero.name}</strong><small>${ELEMENTS[hero.element].icon} ${hero.elementName} · ${hero.role}</small></span>
-              <span class="ha-count">12 способностей</span>
+              <span class="ha-count">${list.length} способностей</span>
             </summary>
             <div class="ha-list">
               ${list
@@ -527,7 +526,7 @@ export function levelUpTemplate(level: number, choices: AttrId[], attrs: Record<
         <div class="levelup-head">
           <span class="levelup-badge">${icon('star')} Уровень ${level} · ${hero.name}</span>
           <h2>Выбери, что усилить</h2>
-          <p>Одно очко — один из семи атрибутов. Сила, Ловкость, Живучесть и Магия открывают уникальные способности героя на 3, 6 и 10.</p>
+          <p>Одно очко — один из семи атрибутов. На 3, 6 и 10 очках любого атрибута открываются уникальные способности героя.</p>
         </div>
         <div class="levelup-cards levelup-cards--${choices.length}">
           ${choices.map((id, idx) => levelUpCard(heroId, id, idx, attrs[id])).join('')}
@@ -541,7 +540,6 @@ function levelUpCard(heroId: HeroId, id: AttrId, index: number, value: number): 
   const attr = ATTR_DEFS[id];
   const next = describeNextThreshold(heroId, id, value);
   const willUnlock = next?.reachesNow;
-  const passive = !!attr.passive;
   return `
     <button class="levelup-card ${willUnlock ? 'will-unlock' : ''}" style="--attr-color:${attr.color}" data-action="pick-attr" data-attr="${id}">
       <span class="levelup-key">${index + 1}</span>
@@ -556,17 +554,15 @@ function levelUpCard(heroId: HeroId, id: AttrId, index: number, value: number): 
         ${Array.from({ length: 10 }, (_, i) => `<i class="${i < value + 1 ? 'is-on' : ''} ${attr.thresholds.includes(i + 1) ? 'is-th' : ''} ${i + 1 === value + 1 ? 'is-new' : ''}"></i>`).join('')}
       </div>
       <p class="levelup-perpoint"><span class="perpoint-label">Пассивные характеристики за очко</span><strong>${attr.perPoint}</strong></p>
-      <div class="levelup-next ${willUnlock ? 'is-now' : ''} ${passive ? 'is-passive' : ''}">
+      <div class="levelup-next ${willUnlock ? 'is-now' : ''}">
         ${
-          passive
-            ? `<span class="levelup-next-label">${icon('spark')} Пассивный атрибут</span><p class="levelup-passive-text">${attr.passiveHint ?? 'Даёт только пассивные характеристики и не открывает способностей.'}</p>`
-            : next
-              ? `<span class="levelup-next-label">${willUnlock ? `${icon('spark')} Откроется сейчас!` : `Способность на ${next.threshold} очках`}</span>
-                 <div class="levelup-next-ability">
-                   <span class="ability-gem">${next.ability.icon}</span>
-                   <div><strong>${next.ability.name}</strong><p>${next.ability.description}</p></div>
-                 </div>`
-              : `<span class="levelup-next-label">Ветка освоена</span><p class="levelup-maxed">Все способности этого атрибута уже открыты. Каждое очко продолжает усиливать героя.</p>`
+          next
+            ? `<span class="levelup-next-label">${willUnlock ? `${icon('spark')} Откроется сейчас!` : `Способность на ${next.threshold} очках`}</span>
+               <div class="levelup-next-ability">
+                 <span class="ability-gem">${next.ability.icon}</span>
+                 <div><strong>${next.ability.name}</strong><p>${next.ability.description}</p></div>
+               </div>`
+            : `<span class="levelup-next-label">Ветка освоена</span><p class="levelup-maxed">Все способности этого атрибута уже открыты. Каждое очко продолжает усиливать героя.</p>`
         }
       </div>
     </button>`;

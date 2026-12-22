@@ -6,8 +6,8 @@ export type HeroId = 'iskra' | 'bum' | 'vyuga' | 'klyk' | 'molfar';
 
 export type AttrId = 'power' | 'agility' | 'vitality' | 'arcana' | 'element' | 'resilience' | 'luck';
 
-/** Четыре «героических» атрибута, открывающих уникальные способности на 3 / 6 / 10. */
-export type CoreAttrId = 'power' | 'agility' | 'vitality' | 'arcana';
+/** Все семь атрибутов открывают уникальные способности героя на 3 / 6 / 10. */
+export type CoreAttrId = AttrId;
 
 /** Стихии: физический урон и 4 стихийных типа. */
 export type ElementId = 'physical' | 'fire' | 'frost' | 'storm' | 'poison';
@@ -98,7 +98,7 @@ export type ProjectileKind =
 
 export type ProjectileTeam = 'player' | 'enemy';
 
-export type HazardKind = 'spore' | 'telegraph';
+export type HazardKind = 'spore' | 'telegraph' | 'poison_cloud';
 
 export type DelayedBlastSource = 'enemy' | 'bomber' | 'meteor' | 'shockwave' | 'phantom' | 'bomb' | 'miniboss';
 
@@ -124,11 +124,7 @@ export interface AttrDef {
   perPoint: string;
   icon: string;
   color: string;
-  /** Пассивный атрибут: даёт только характеристики, без способностей на порогах */
-  passive?: boolean;
-  /** Пояснение для пассивного атрибута в карточке уровня и правилах */
-  passiveHint?: string;
-  /** Пороги способностей: 3, 6, 10 (у пассивных атрибутов пусто) */
+  /** Пороги способностей: 3, 6, 10 */
   thresholds: number[];
 }
 
@@ -166,7 +162,10 @@ export interface HeroDef {
   /** Шанс крита Искры */
   critChance?: number;
   startAttrs: Record<AttrId, number>;
-  /** Стихия героя: ею помечаются все атаки и большинство способностей */
+  /**
+   * Врождённая стихия оружия. У немагов — physical (обычный урон),
+   * стихии подключаются способностями атрибута «Стихия».
+   */
   element: ElementId;
   elementName: string;
   elementColor: string;
@@ -258,6 +257,25 @@ export interface PeriodicNovaSpec {
   stunDuration?: number;
 }
 
+export type SupportPulseKind = 'barrier' | 'slowNova' | 'stunNova' | 'cleanse' | 'heal' | 'gift' | 'haste' | 'jackpot';
+
+/** Периодический поддерживающий импульс (не наносит прямого урона). */
+export interface SupportPulseSpec {
+  id: string;
+  kind: SupportPulseKind;
+  interval: number;
+  /** Доля макс. HP для щита/лечения/подарка */
+  amount?: number;
+  radius?: number;
+  duration?: number;
+  /** Множитель ускорения / замедления */
+  factor?: number;
+  /** Сколько целей максимум (для оглушающей волны) */
+  targets?: number;
+  color: string;
+  label: string;
+}
+
 export interface DerivedStats {
   maxHp: number;
   damageMult: number;
@@ -273,6 +291,21 @@ export interface DerivedStats {
   elementResist: number;
   /** Множители урона по стихиям (включая стихию героя и артефакты) */
   elementMult: Record<ElementId, number>;
+  /** Стихии, добавленные к оружию способностями атрибута «Стихия» (30% урона каждая) */
+  weaponInfusions: ElementId[];
+  /** Увеличение длительности горения/яда/шока/замедления (доля) */
+  statusDurationBonus: number;
+  /** Оглушение врагов взрывами бомб, с */
+  bombStunDuration: number;
+  /** Шанс и длительность оглушения при попадании оружием */
+  weaponStunChance: number;
+  weaponStunDuration: number;
+  /** Снижение длительности/силы замедления и оцепенения (0..0.75) */
+  statusResist: number;
+  /** Периодические поддерживающие импульсы (Стойкость / Удача / Стихия) */
+  supportPulses: SupportPulseSpec[];
+  /** Постоянная аура холода: замедляет врагов рядом, не нанося урона */
+  chillAura: { radius: number; factor: number; color: string } | null;
   critChance: number;
   critMult: number;
   extraProjectiles: number;
@@ -356,6 +389,15 @@ export interface PlayerState {
   flameHeartReadyAt: number;
   /** Таймер периодической «Ледяных чёток» */
   frostBeadsTimer: number;
+  /** Таймеры поддерживающих импульсов (щиты, волны, подарки) по id способности */
+  pulseTimers: Record<string, number>;
+  /** Текущий щит (поглощает урон до HP) и его максимум */
+  barrierHp: number;
+  barrierMax: number;
+  barrierFlash: number;
+  /** Временное ускорение от способностей Удачи */
+  hasteUntil: number;
+  hasteFactor: number;
 }
 
 export type BossMode = 'intro' | 'idle' | 'windup' | 'charge' | 'burst' | 'spiral' | 'summon' | 'recover';
@@ -480,6 +522,8 @@ export interface Projectile {
   source?: 'weapon' | 'bladestorm' | 'shatter' | 'phantom';
   /** Стихия снаряда (по умолчанию — стихия героя для геройских, physical для вражеских) */
   element: ElementId;
+  /** Дополнительные стихии оружия (из способностей атрибута «Стихия») */
+  infusions?: ElementId[];
 }
 
 /** Неподвижная куча костей, оставшаяся от скелета. Растоптать или собраться обратно. */
@@ -542,6 +586,7 @@ export interface DelayedBlast {
   slowDuration?: number;
   stunDuration?: number;
   element?: ElementId;
+  infusions?: ElementId[];
 }
 
 export interface Particle {

@@ -142,10 +142,10 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(after.power).toBe(3);
     expect(after.abilities).toContain('iskra:power:3');
     expect(after.modalHtml).toBe('');
-    await expect(page.locator('.toast--ability')).toContainText('Звёздное пробитие');
+    await expect(page.locator('.toast--ability').filter({ hasText: 'Звёздное пробитие' })).toBeVisible();
     await expect(page.locator('.hud-attr-row').nth(0)).toContainText('3');
     await expect(page.locator('.hud-abilities')).toContainText('Звёздное пробитие');
-    await expect(page.locator('.toast--ability')).toContainText('Болты пробивают');
+    await expect(page.locator('.toast--ability').filter({ hasText: 'Звёздное пробитие' })).toContainText('Болты пробивают');
 
     // Следующий уровень выбираем клавишей
     await page.evaluate(() => {
@@ -417,12 +417,15 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     await expect(page.locator('.screen--howto')).toBeVisible();
     await expect(page.locator('.howto-card')).toHaveCount(3);
     await expect(page.locator('.howto-attr')).toHaveCount(7);
-    await expect(page.locator('.howto-attr.is-core')).toHaveCount(4);
-    await expect(page.locator('.howto-attr.is-passive')).toHaveCount(3);
-    await expect(page.locator('.howto-threshold-pill')).toHaveCount(12);
-    // В правилах можно раскрыть способности каждого из 5 героев: 5 × 12 = 60
+    await expect(page.locator('.howto-attr.is-core')).toHaveCount(7);
+    await expect(page.locator('.howto-attr.is-passive')).toHaveCount(0);
+    await expect(page.locator('.howto-threshold-pill')).toHaveCount(21);
+    // В правилах можно раскрыть способности каждого из 5 героев: 5 × 21 = 105
     await expect(page.locator('.hero-abilities-card')).toHaveCount(5);
-    await expect(page.locator('.hero-abilities-card .ha-item')).toHaveCount(60);
+    await expect(page.locator('.hero-abilities-card .ha-item')).toHaveCount(105);
+    await expect(page.locator('.hero-abilities-card').first()).toContainText('Тлеющий заряд');
+    await expect(page.locator('.hero-abilities-card').nth(1)).toContainText('Горящий фитиль');
+    await expect(page.locator('.hero-abilities-card').nth(2)).toContainText('Морозная завеса');
     await expect(page.locator('.hero-abilities-card').nth(3)).toContainText('Лунный вой');
     await expect(page.locator('.hero-abilities-card').nth(3)).not.toContainText('Метеор');
     await expect(page.locator('.hero-abilities-card').nth(4)).toContainText('Метеор');
@@ -491,7 +494,9 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(new Set(results.map((r) => r.attackType)).size).toBe(5);
     expect(new Set(results.map((r) => r.passive)).size).toBe(5);
     expect(new Set(results.map((r) => r.weapon)).size).toBe(5);
-    expect(new Set(results.map((r) => r.element))).toEqual(new Set(['fire', 'frost', 'storm', 'poison']));
+    // Немаги (Искра, Бум, Клык) начинают с физическим оружием, маги (Вьюга, Мольфар) — со своей стихией
+    expect(new Set(results.map((r) => r.element))).toEqual(new Set(['physical', 'frost', 'storm']));
+    expect(results.filter((r) => r.element === 'physical')).toHaveLength(3);
     // Все герои нанесли урон, при этом атаки разные по типу
     expect(results.map((r) => r.attackType).sort()).toEqual(['bolt', 'bomb', 'chain', 'shard', 'slash']);
   });
@@ -892,5 +897,84 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     // Собранный скелет слабее исходного (70% здоровья)
     expect(reassembled.maxHp).toBeLessThan(35);
     expect(reassembled.hp).toBeGreaterThan(0);
+  });
+
+  test('способности новых атрибутов: стихийные части оружия и поддержка без прямого урона', async ({ page }) => {
+    const base = { power: 1, agility: 1, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 };
+    await page.evaluate(() => window.__app.startRun('iskra', 'story'));
+    await page.waitForTimeout(250);
+    const result = await page.evaluate(async (base) => {
+      const app = window.__app;
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.hazards = [];
+      g.blasts = [];
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+
+      // 1. Немаг Искра: без стихии — физический удар без поджога
+      g.debugApplyBuild({ ...base, element: 1 });
+      const physicalHeroElement = g.hero.element;
+      const t0 = g.debugSpawnTarget(240, 60, 50000, 'slime');
+      g.damageEnemy(t0, 100, g.player.x, g.player.y, { source: 'weapon', element: g.hero.element });
+      const noBurn = !(t0.burnUntil > g.time);
+      g.enemies.length = 0;
+
+      // 2. Стихия 3: оружие получает огненную часть и поджигает
+      g.debugApplyBuild({ ...base, element: 3 });
+      const t3 = g.debugSpawnTarget(240, 60, 50000, 'slime');
+      g.damageEnemy(t3, 100, g.player.x, g.player.y, {
+        source: 'weapon',
+        element: g.hero.element,
+        infusions: g.stats.weaponInfusions,
+      });
+      const fire = { infusions: [...g.stats.weaponInfusions], burn: t3.burnUntil > g.time };
+      g.enemies.length = 0;
+
+      // 3. Бум, Стихия 6: бомбы оставляют ядовитые облака
+      app.startRun('bum', 'story');
+      const gb = window.__game;
+      gb.enemies.length = 0;
+      gb.pickups = [];
+      gb.hazards = [];
+      gb.player.invuln = 9999;
+      gb.player.attackTimer = 0;
+      gb.debugApplyBuild({ ...base, element: 6 });
+      const golem = gb.debugSpawnTarget(120, 0, 50000, 'golem');
+      await new Promise((r) => setTimeout(r, 1400));
+      const poisonCloud = gb.hazards.some((h) => h.kind === 'poison_cloud');
+      const bomber = { infusions: [...gb.stats.weaponInfusions], poisonCloud, poisoned: golem.poisonUntil > gb.time };
+
+      // 4. Искра, Стойкость 3 + Удача 6: щит поглощает урон, подарок и ускорение срабатывают
+      app.startRun('iskra', 'story');
+      const gs = window.__game;
+      gs.enemies.length = 0;
+      gs.player.invuln = 9999;
+      gs.player.attackTimer = 9999;
+      gs.debugApplyBuild({ ...base, resilience: 3, luck: 6 });
+      await new Promise((r) => setTimeout(r, 950));
+      const barrierHp = gs.player.barrierHp;
+      const hasteActive = gs.player.hasteUntil > gs.time;
+      const giftArrived = gs.player.xp > 0 || gs.pickups.length > 0;
+      gs.player.invuln = 0;
+      const hpBefore = gs.player.hp;
+      gs.damagePlayer(10, 0, 0, 'physical');
+      const shieldAbsorbed = gs.player.hp === hpBefore && gs.player.barrierHp < barrierHp;
+
+      return { physicalHeroElement, noBurn, fire, bomber, barrierHp, hasteActive, giftArrived, shieldAbsorbed };
+    }, base);
+
+    expect(result.physicalHeroElement).toBe('physical');
+    expect(result.noBurn).toBe(true);
+    expect(result.fire.infusions).toEqual(['fire']);
+    expect(result.fire.burn).toBe(true);
+    expect(result.bomber.infusions).toEqual(['fire', 'poison']);
+    expect(result.bomber.poisonCloud).toBe(true);
+    expect(result.bomber.poisoned).toBe(true);
+    expect(result.barrierHp).toBeGreaterThan(0);
+    expect(result.hasteActive).toBe(true);
+    expect(result.giftArrived).toBe(true);
+    expect(result.shieldAbsorbed).toBe(true);
   });
 });

@@ -16,8 +16,9 @@ export const MAX_FRAME_DT = 0.1;
 export const ATTR_MIN = 1;
 export const ATTR_MAX = 10;
 export const LEVEL_CAP = 70;
-/** Базовые «героические» атрибуты, открывающие способности на 3 / 6 / 10 */
-export const CORE_ATTR_IDS = ['power', 'agility', 'vitality', 'arcana'] as const;
+export const ATTR_IDS = ['power', 'agility', 'vitality', 'arcana', 'element', 'resilience', 'luck'] as const;
+/** Все семь атрибутов открывают способности на порогах 3 / 6 / 10 */
+export const CORE_ATTR_IDS = ATTR_IDS;
 /** Суммарное число очков атрибутов (7 атрибутов × 9 возможных прибавок) */
 export const MAX_ATTR_POINTS = 7 * (ATTR_MAX - ATTR_MIN);
 
@@ -51,7 +52,6 @@ export const COLORS = {
 } as const;
 
 export const HERO_IDS = ['iskra', 'bum', 'vyuga', 'klyk', 'molfar'] as const;
-export const ATTR_IDS = ['power', 'agility', 'vitality', 'arcana', 'element', 'resilience', 'luck'] as const;
 export const ENEMY_KINDS = [
   'slime',
   'bat',
