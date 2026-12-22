@@ -10,6 +10,7 @@ import {
 import { RNG } from './rng';
 import type {
   AbilityDef,
+  ArtifactId,
   AttrDef,
   AttrId,
   CoreAttrId,
@@ -168,7 +169,7 @@ export function cloneAttrs(attrs: Record<AttrId, number>): Record<AttrId, number
  * Считает все характеристики героя с учётом атрибутов, уникальных пороговых
  * способностей и (в будущем) артефактов.
  */
-export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifacts: string[] = []): DerivedStats {
+export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifacts: readonly ArtifactId[] = []): DerivedStats {
   const p = attrs.power;
   const a = attrs.agility;
   const v = attrs.vitality;
@@ -176,7 +177,9 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
   const el = attrs.element;
   const res = attrs.resilience;
   const lk = attrs.luck;
-  void artifacts;
+  const hasArt = (id: ArtifactId): boolean => artifacts.includes(id);
+  // Сила артефактов растёт от Удачи и «Счастливой монетки»
+  const artifactPower = (1 + 0.04 * Math.max(0, lk - 1)) * (hasArt('lucky_coin') ? 1.2 : 1);
 
   const elemBase = 1 + 0.07 * (el - 1);
   const elementMult: Record<ElementId, number> = {
@@ -500,6 +503,55 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
       break;
     }
   }
+
+  // ── Артефакты (20 уникальных предметов) ───────────────────────────────────
+  if (hasArt('ember')) stats.elementMult.fire += 0.3 * artifactPower;
+  if (hasArt('frost_vein')) stats.elementMult.frost += 0.3 * artifactPower;
+  if (hasArt('lightning_rod')) stats.elementMult.storm += 0.3 * artifactPower;
+  if (hasArt('venom_vial')) stats.elementMult.poison += 0.3 * artifactPower;
+  if (hasArt('hunter_fang')) {
+    stats.executeThreshold = Math.max(stats.executeThreshold, 0.35);
+    stats.executeBonus += 0.3 * artifactPower;
+  }
+  if (hasArt('giant_heart')) {
+    maxHpMult *= 1 + 0.25 * artifactPower;
+  }
+  if (hasArt('wind_feather')) {
+    stats.moveSpeed *= 1 + 0.1 * artifactPower;
+    stats.dashCooldownMult *= Math.max(0.5, 1 - 0.2 * artifactPower);
+  }
+  if (hasArt('raven_claw')) {
+    stats.critChance += 0.08 * artifactPower;
+    stats.critMult += 0.25 * artifactPower;
+  }
+  if (hasArt('hourglass')) stats.attackSpeedMult *= 1 + 0.12 * artifactPower;
+  if (hasArt('star_lens')) {
+    stats.areaMult *= 1 + 0.18 * artifactPower;
+    stats.pickupRadius *= 1 + 0.15 * artifactPower;
+  }
+  if (hasArt('blood_chalice')) stats.lifesteal += 0.04 * artifactPower;
+  if (hasArt('thorn_carapace')) {
+    stats.damageTakenMult *= Math.max(0.5, 1 - 0.08 * artifactPower);
+    stats.contactThorns += 14 * artifactPower;
+  }
+  if (hasArt('wanderer_magnet')) {
+    stats.pickupRadius *= 1 + 0.25 * artifactPower;
+    stats.pickupHeal += 1;
+  }
+  if (hasArt('mirror_shield')) {
+    stats.elementResist += 0.12 * artifactPower;
+    stats.damageTakenMult *= Math.max(0.5, 1 - 0.05 * artifactPower);
+  }
+  if (hasArt('flame_heart')) stats.flameHeart = true;
+  if (hasArt('frost_beads')) stats.frostBeads = true;
+  if (hasArt('storm_horseshoe')) stats.stormHorseshoe = true;
+  if (hasArt('toxic_tooth')) stats.toxicTooth = true;
+  if (hasArt('second_heart')) stats.secondHeart = true;
+
+  // Ограничения, чтобы бонусы не ломали баланс
+  stats.elementResist = Math.max(0, Math.min(0.7, stats.elementResist));
+  stats.dashCooldownMult = Math.max(0.4, stats.dashCooldownMult);
+  stats.lifesteal = Math.min(0.35, stats.lifesteal);
 
   stats.maxHp = Math.round((hero.baseHp + 10 * (v - 1)) * maxHpMult * (stats.phoenix ? 1.25 : 1));
   return stats;

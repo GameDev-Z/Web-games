@@ -1,5 +1,6 @@
 import { ATTR_DEFS, ATTR_LIST, allAttrsMaxed, getThresholdStatus, getUnlockedAbilityIds } from '../game/upgrades';
 import { HERO_ABILITY_MAP } from '../game/heroAbilities';
+import { getArtifact } from '../game/artifacts';
 import { STORY_BOSS_TIME, STORY_WAVE_COUNT, LEVEL_CAP, ENDLESS_BOSS_INTERVAL } from '../game/constants';
 import type { Game } from '../game/Game';
 import type { AttrId } from '../game/types';
@@ -66,6 +67,7 @@ function hudMarkup(): string {
       <div class="hud-attrs panel">
         <div class="hud-attrs-list" data-hud="attrs"></div>
         <div class="hud-abilities" data-hud="abilities"></div>
+        <div class="hud-artifacts" data-hud="artifacts"></div>
       </div>
       <div class="hud-center-bottom">
         <div class="dash-pill" data-hud="dash-wrap">
@@ -91,6 +93,7 @@ export class HudController {
   private readonly els: Record<string, HTMLElement> = {};
   private lastAttrSig = '';
   private lastAbilitySig = '';
+  private lastArtifactSig = '';
   private lastDashSig = '';
   private readonly hpBar: HTMLElement;
   private readonly xpBar: HTMLElement;
@@ -223,6 +226,11 @@ export class HudController {
       this.lastAbilitySig = abilitySig;
       this.renderAbilities(abilities);
     }
+    const artifactSig = p.artifacts.join(',');
+    if (artifactSig !== this.lastArtifactSig) {
+      this.lastArtifactSig = artifactSig;
+      this.renderArtifacts(p.artifacts);
+    }
 
     // Рывок
     const dashSig = `${p.dashCharges}|${p.maxDashCharges}|${p.dashCharges < p.maxDashCharges ? Math.ceil(p.dashRecharge * 10) : 0}`;
@@ -273,6 +281,20 @@ export class HudController {
         return `<span class="hud-ability" style="--attr-color:${attr.color}" title="${ability.name}: ${ability.description}"><i>${ability.icon}</i><b>${ability.name}</b></span>`;
       })
       .join('');
+  }
+
+  private renderArtifacts(ids: string[]): void {
+    if (ids.length === 0) {
+      this.els['artifacts'].innerHTML = `<span class="hud-artifacts-empty">Артефакты: на 10 уровне и с минибоссов</span>`;
+      return;
+    }
+    const icons = ids
+      .map((id) => {
+        const art = getArtifact(id as Parameters<typeof getArtifact>[0]);
+        return `<span class="hud-artifact" style="--art-color:${art.color}" title="${art.name}: ${art.description}"><i>${art.icon}</i></span>`;
+      })
+      .join('');
+    this.els['artifacts'].innerHTML = `<span class="hud-artifacts-label">Артефакты ${ids.length}/20</span><span class="hud-artifacts-list">${icons}</span>`;
   }
 
   // ── Сенсорное управление ───────────────────────────────────────────────────

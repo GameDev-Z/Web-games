@@ -15,6 +15,38 @@ export type ElementId = 'physical' | 'fire' | 'frost' | 'storm' | 'poison';
 /** Идентификатор геройской способности: `hero:attr:threshold` (например, `iskra:power:3`). */
 export type AbilityId = string;
 
+export type ArtifactId =
+  | 'ember'
+  | 'frost_vein'
+  | 'lightning_rod'
+  | 'venom_vial'
+  | 'hunter_fang'
+  | 'giant_heart'
+  | 'wind_feather'
+  | 'raven_claw'
+  | 'hourglass'
+  | 'star_lens'
+  | 'blood_chalice'
+  | 'thorn_carapace'
+  | 'wanderer_magnet'
+  | 'lucky_coin'
+  | 'mirror_shield'
+  | 'flame_heart'
+  | 'frost_beads'
+  | 'storm_horseshoe'
+  | 'toxic_tooth'
+  | 'second_heart';
+
+export interface ArtifactDef {
+  id: ArtifactId;
+  name: string;
+  /** Эмодзи-иконка для UI и всплывающих уведомлений */
+  icon: string;
+  color: string;
+  description: string;
+  flavor: string;
+}
+
 export type ModeId = 'story' | 'endless';
 
 export type EnemyKind =
@@ -309,6 +341,14 @@ export interface PlayerState {
   stunUntil: number;
   pickupFlash: number;
   castFlash: number;
+  /** Собранные артефакты (уникальные, максимум 20) */
+  artifacts: ArtifactId[];
+  /** Использовано ли возрождение артефакта «Второе сердце» */
+  secondHeartUsed: boolean;
+  /** Момент, когда снова сработает «Пламенное сердце» */
+  flameHeartReadyAt: number;
+  /** Таймер периодической «Ледяных чёток» */
+  frostBeadsTimer: number;
 }
 
 export type BossMode = 'intro' | 'idle' | 'windup' | 'charge' | 'burst' | 'spiral' | 'summon' | 'recover';
@@ -446,6 +486,8 @@ export interface Pickup {
   anim: number;
   seed: number;
   heal: number;
+  /** Если задано — это выпавший артефакт, а не искра опыта */
+  artifactId?: ArtifactId;
 }
 
 export interface Hazard {
@@ -562,6 +604,7 @@ export interface RunStats {
   score: number;
   abilities: AbilityId[];
   attrs: Record<AttrId, number>;
+  artifacts: ArtifactId[];
 }
 
 export interface LevelUpPayload {
@@ -587,6 +630,13 @@ export interface BossSpawnPayload {
   loop: number;
 }
 
+export interface ArtifactGrantedPayload {
+  /** null — все 20 артефактов уже собраны, начислена компенсация */
+  artifact: ArtifactDef | null;
+  source: 'level' | 'miniboss' | 'overflow';
+  count: number;
+}
+
 export interface GameEvents {
   levelup: LevelUpPayload;
   levelupResolved: { level: number; remaining: number };
@@ -594,6 +644,7 @@ export interface GameEvents {
   banner: BannerPayload;
   bossSpawn: BossSpawnPayload;
   bossDefeated: { loop: number };
+  artifact: ArtifactGrantedPayload;
   victory: RunStats;
   defeat: RunStats;
   stateChanged: GameState;

@@ -37,7 +37,7 @@ import {
 import { angleDiff, clamp, lerp, RNG } from './rng';
 import { drawEnemyArt } from './render/enemyArt';
 import { deriveStats, getNewlyUnlockedAbilities, getUnlockedAbilityIds, rollLevelUpChoices, xpRequired, allAttrsMaxed } from './upgrades';
-import type { ElementId } from './types';
+import type { ArtifactId, ElementId } from './types';
 import type {
   AnyEnemyKind,
   AttrId,
@@ -62,6 +62,7 @@ import type {
   Vec,
 } from './types';
 import { getEnemyDef, createEnemy, updateEnemyAI, handleEnemyDeath, BOSS_DEF, ENEMY_DEFS } from './enemies';
+import { ARTIFACTS, artifactPotency, getArtifact, rollArtifact } from './artifacts';
 import { bossChargeTarget } from './bossAI';
 import {
   STORY_WAVES,
@@ -140,6 +141,10 @@ export class Game {
   damageTaken = 0;
   bossKills = 0;
   score = 0;
+  /** Бонусные очки за артефакты, полученные после сбора всех 20 */
+  artifactBonus = 0;
+  /** Защита от глубокой рекурсии цепных взрывов «Ядовитого клыка» */
+  private toxicDepth = 0;
   waveIndex = 0;
   waveStatus: WaveStatus = { index: 0, name: '', subtitle: '', totalWaves: STORY_WAVE_COUNT };
   bossName = 'Пожиратель Сумрака';
@@ -309,6 +314,7 @@ export class Game {
     this.damageTaken = 0;
     this.bossKills = 0;
     this.score = 0;
+    this.artifactBonus = 0;
     this.waveIndex = 0;
     this.waveStatus = { index: 0, name: '', subtitle: '', totalWaves: options.mode === 'story' ? STORY_WAVE_COUNT : null };
     this.boss = null;
@@ -368,6 +374,10 @@ export class Game {
       stunUntil: 0,
       pickupFlash: 0,
       castFlash: 0,
+      artifacts: [],
+      secondHeartUsed: false,
+      flameHeartReadyAt: 0,
+      frostBeadsTimer: 3.0,
     };
 
     this.fx.clear();
@@ -427,7 +437,7 @@ export class Game {
     const prevAbilities = new Set(getUnlockedAbilityIds(this.hero.id, p.attrs));
     const oldValue = p.attrs[attr];
     p.attrs = { ...p.attrs, [attr]: oldValue + 1 };
-    const nextStats = deriveStats(this.hero, p.attrs);
+    const nextStats = deriveStats(this.hero, p.attrs, p.artifacts);
     const hpGain = nextStats.maxHp - prevStats.maxHp;
     if (hpGain > 0) p.hp += hpGain;
     p.hp = clamp(p.hp, 1, nextStats.maxHp);
@@ -884,9 +894,6 @@ export class Game {
             });
           }
         }
-        if (totalDealt > 0 && stats.lifesteal > 0) {
-          p.hp = Math.min(this.stats.maxHp, p.hp + totalDealt * stats.lifesteal);
-        }
         this.addShake(2.2, 0.1);
         break;
       }
@@ -953,6 +960,25 @@ export class Game {
         });
       }
       this.fx.ring(p.x, p.y, 84 * stats.areaMult, 0.32, hero.elementColor, 5);
+    }
+
+    // Артефакт «Громовая подкова»: каждая 5-я атака бьёт молнией по 3 ближайшим врагам
+    if (stats.stormHorseshoe && p.attackCounter % 5 === 0) {
+      const targets = this.getNearestEnemies(p.x, p.y, 3, 560);
+      let lx = p.x;
+      let ly = p.y - 8;
+      for (const enemy of targets) {
+        this.fx.lightning(lx, ly, enemy.x, enemy.y - 6, '#ffe27a', 5, 0.2);
+        this.damageEnemy(enemy, baseDamage * 0.55 * this.artifactPower, lx, ly, {
+          source: 'ability',
+          element: 'storm',
+          knockback: 20,
+          color: '#ffe27a',
+        });
+        lx = enemy.x;
+        ly = enemy.y - 6;
+      }
+      if (targets.length > 0) this.fx.ring(p.x, p.y, 70, 0.28, '#ffe27a', 4);
     }
 
     p.attackTimer = Math.max(0.1, hero.attackInterval / Math.max(0.25, this.attackRate()));
@@ -1252,6 +1278,44 @@ export class Game {
         }
       }
     }
+
+    // Артефакт «Ледяные чётки»: периодическая морозная волна вокруг героя
+    if (stats.frostBeads) {
+      p.frostBeadsTimer -= dt;
+      if (p.frostBeadsTimer <= 0) {
+        const radius = 155 * Math.sqrt(stats.areaMult);
+        const targets = this.enemies.filter((e) => e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= radius + e.radius);
+        if (targets.length > 0) {
+          p.frostBeadsTimer = 6.5;
+          const dmg = (18 + 1.6 * p.attrs.arcana + 1.2 * p.attrs.element) * this.artifactPower * stats.abilityMult;
+          for (const enemy of targets) {
+            this.damageEnemy(enemy, dmg, p.x, p.y, {
+              source: 'ability',
+              element: 'frost',
+              slowFactor: 0.6,
+              slowDuration: 1.4,
+              color: '#9fe9ff',
+              size: 21,
+              allowSplash: false,
+            });
+          }
+          this.fx.ring(p.x, p.y, radius, 0.55, '#9fe9ff', 10, false, 26);
+          this.fx.ring(p.x, p.y, radius * 0.72, 0.4, '#ffffff', 4, false, 18);
+          this.fx.burst(p.x, p.y, 20, {
+            colors: ['#9fe9ff', '#ffffff', '#c9f5ff'],
+            speedMin: 100,
+            speedMax: 320,
+            sizeMin: 3,
+            sizeMax: 7,
+            lifeMin: 0.3,
+            lifeMax: 0.6,
+            shape: 'star',
+          });
+        } else {
+          p.frostBeadsTimer = 0.35;
+        }
+      }
+    }
   }
 
   private pickMeteorTarget(): Enemy | null {
@@ -1310,6 +1374,11 @@ export class Game {
     enemy.hp = Math.max(0, enemy.hp - amount);
     enemy.hitFlash = Math.max(enemy.hitFlash, opts.dot ? 0.06 : 0.18);
     this.damageDealt += dealt;
+    // Вампиризм (пассивка Клыка и артефакт «Кровавый кубок»)
+    if (!opts.dot && this.stats.lifesteal > 0 && this.player.hp > 0) {
+      const direct = opts.source === 'weapon' || opts.source === 'bladestorm' || opts.source === 'shatter';
+      this.player.hp = Math.min(this.stats.maxHp, this.player.hp + dealt * this.stats.lifesteal * (direct ? 1 : 0.5));
+    }
 
     // Отбрасывание
     const kb = opts.dot ? 0 : (opts.knockback ?? 0) * (opts.source === 'weapon' ? 1 : 0.35);
@@ -1459,6 +1528,7 @@ export class Game {
     this.kills++;
     const isBoss = enemy.isBoss;
     const isMini = enemy.isMiniboss;
+    const wasPoisoned = this.time < enemy.poisonUntil || _opts.element === 'poison';
     if (isBoss) {
       this.onBossDefeated(enemy);
     } else {
@@ -1505,6 +1575,31 @@ export class Game {
       this.fx.ring(enemy.x, enemy.y, enemy.radius * 2.2, 0.4, '#ffe27a', 6);
       this.addShake(5, 0.22);
     }
+
+    // Артефакт «Ядовитый клык»: отравленные враги взрываются облаком яда
+    if (!isBoss && !isMini && this.stats.toxicTooth && wasPoisoned && this.toxicDepth < 5) {
+      this.toxicDepth++;
+      const radius = 86 * this.stats.areaMult;
+      const dmg = (18 + 1.8 * this.player.attrs.arcana + 1.4 * this.player.attrs.element) * this.artifactPower * this.stats.abilityMult;
+      this.fx.ring(enemy.x, enemy.y, radius, 0.4, '#b9ef5a', 7, false, 8);
+      this.fx.burst(enemy.x, enemy.y, 14, {
+        colors: ['#b9ef5a', '#e3ff9e', '#ffffff'],
+        speedMin: 50,
+        speedMax: 210,
+        sizeMin: 3,
+        sizeMax: 7,
+        lifeMin: 0.25,
+        lifeMax: 0.55,
+        shape: 'dot',
+      });
+      this.aoeDamageEnemies(enemy.x, enemy.y, radius, dmg, {
+        source: 'ability',
+        element: 'poison',
+        color: '#b9ef5a',
+        knockback: 40,
+      });
+      this.toxicDepth--;
+    }
   }
 
   private spawnPickup(x: number, y: number, value: number, heal: number): void {
@@ -1526,6 +1621,86 @@ export class Game {
   }
 
   /** Хук смерти обычного врага: деление слизней, споры грибов, взрыв поганки и т.д. */
+  // ── Артефакты ──────────────────────────────────────────────────────────────
+
+  /** Текущая сила артефактов (Удача + «Счастливая монетка»). */
+  get artifactPower(): number {
+    return artifactPotency(this.player.attrs.luck, this.player.artifacts);
+  }
+
+  /** Выдаёт артефакт герою, пересчитывает статы и уведомляет UI. */
+  grantArtifact(id: ArtifactId, source: 'level' | 'miniboss' | 'overflow' = 'level'): boolean {
+    const p = this.player;
+    if (p.artifacts.includes(id)) return false;
+    p.artifacts.push(id);
+    const prevStats = this.stats;
+    this.stats = deriveStats(this.hero, p.attrs, p.artifacts);
+    const hpDiff = this.stats.maxHp - prevStats.maxHp;
+    if (hpDiff > 0) p.hp += hpDiff;
+    if (id === 'giant_heart') p.hp += 25;
+    if (id === 'frost_beads') p.frostBeadsTimer = 0.6;
+    p.hp = Math.min(p.hp, this.stats.maxHp);
+    p.maxDashCharges = this.stats.dashCharges;
+    p.dashCharges = Math.min(p.dashCharges, p.maxDashCharges);
+    const art = getArtifact(id);
+    this.fx.ring(p.x, p.y, 112, 0.6, art.color, 7, false, 20);
+    this.fx.ring(p.x, p.y, 70, 0.4, '#fff4d6', 4, false, 12);
+    this.fx.burst(p.x, p.y, 24, {
+      colors: [art.color, '#ffd15c', '#fff4d6', '#ff8fc7'],
+      speedMin: 70,
+      speedMax: 260,
+      sizeMin: 4,
+      sizeMax: 8,
+      lifeMin: 0.4,
+      lifeMax: 0.8,
+      shape: 'star',
+    });
+    this.sfx('artifact');
+    this.pushLog(`Артефакт получен: ${art.name}`);
+    this.emit('artifact', { artifact: art, source, count: p.artifacts.length });
+    return true;
+  }
+
+  /** Случайный ещё не собранный артефакт; если все 20 собраны — компенсация. */
+  grantRandomArtifact(source: 'level' | 'miniboss' = 'level'): void {
+    const art = rollArtifact(this.player.artifacts, this.rng);
+    if (art) {
+      this.grantArtifact(art.id, source);
+      return;
+    }
+    const p = this.player;
+    p.hp = Math.min(this.stats.maxHp, p.hp + 25);
+    this.artifactBonus += 250;
+    this.fx.floater(p.x, p.y - 64, '+25 HP', '#8fe07a', 23, true);
+    this.emit('artifact', { artifact: null, source: 'overflow', count: p.artifacts.length });
+  }
+
+  /** Кладёт на землю выпавший с минибосса артефакт (или целебную искру, если все собраны). */
+  spawnArtifactPickup(x: number, y: number): void {
+    const art = rollArtifact(this.player.artifacts, this.rng);
+    if (!art) {
+      this.spawnPickup(x, y, 0, 25);
+      this.artifactBonus += 250;
+      return;
+    }
+    const a = this.rng.angle();
+    const speed = this.rng.range(20, 50);
+    this.pickups.push({
+      id: this.nextId++,
+      x,
+      y,
+      value: 0,
+      radius: 16,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed,
+      magnet: false,
+      anim: this.rng.angle(),
+      seed: this.rng.angle(),
+      heal: 0,
+      artifactId: art.id,
+    });
+  }
+
   protected handleEnemyDeath(enemy: Enemy): void {
     handleEnemyDeath(this, enemy);
   }
@@ -1614,10 +1789,40 @@ export class Game {
       angle: fromX !== undefined && fromY !== undefined ? Math.atan2(p.y - fromY, p.x - fromX) : 0,
       spread: fromX !== undefined ? 1.4 : Math.PI * 2,
     });
+    // Артефакт «Пламенное сердце»: огненный взрыв в ответ на полученный урон
+    if (stats.flameHeart && this.time >= p.flameHeartReadyAt) {
+      p.flameHeartReadyAt = this.time + 5;
+      const radius = 130 * Math.sqrt(stats.areaMult);
+      const dmg = (24 + 2.5 * p.level) * this.artifactPower;
+      this.fx.ring(p.x, p.y, radius, 0.45, '#ff8a3d', 9, false, 24);
+      this.fx.ring(p.x, p.y, radius * 0.65, 0.32, '#ffe27a', 5, false, 14);
+      this.fx.burst(p.x, p.y, 22, {
+        colors: ['#ff8a3d', '#ffe27a', '#ffffff', '#ff6b6b'],
+        speedMin: 90,
+        speedMax: 320,
+        sizeMin: 4,
+        sizeMax: 8,
+        lifeMin: 0.3,
+        lifeMax: 0.65,
+        shape: 'star',
+      });
+      this.addShake(4, 0.2);
+      this.aoeDamageEnemies(p.x, p.y, radius, dmg, {
+        source: 'ability',
+        element: 'fire',
+        color: '#ff8a3d',
+        knockback: 140,
+        slowFactor: 0.8,
+        slowDuration: 1.2,
+      });
+    }
     if (p.hp <= 0) {
       p.hp = 0;
-      if (stats.phoenix && !p.phoenixUsed) {
-        p.phoenixUsed = true;
+      const canPhoenix = stats.phoenix && !p.phoenixUsed;
+      const canSecondHeart = stats.secondHeart && !p.secondHeartUsed;
+      if (canPhoenix || canSecondHeart) {
+        if (canPhoenix) p.phoenixUsed = true;
+        else p.secondHeartUsed = true;
         p.hp = Math.round(stats.maxHp * 0.5);
         p.invuln = 2.2;
         p.stunUntil = this.time;
@@ -1637,8 +1842,8 @@ export class Game {
           lifeMax: 1.0,
           shape: 'star',
         });
-        this.fx.floater(p.x, p.y - 72, 'ВОЗРОЖДЕНИЕ!', reviveColor, 34, true);
-        this.pushLog(`Возрождение: ${this.hero.name} снова в бою!`);
+        this.fx.floater(p.x, p.y - 72, canPhoenix ? 'ВОЗРОЖДЕНИЕ!' : 'ВТОРОЕ СЕРДЦЕ!', reviveColor, 34, true);
+        this.pushLog(canPhoenix ? `Возрождение: ${this.hero.name} снова в бою!` : 'Второе сердце спасло героя!');
         this.aoeDamageEnemies(p.x, p.y, 245, 90 * stats.abilityMult, {
           color: reviveColor,
           element: this.hero.element,
@@ -1974,7 +2179,7 @@ export class Game {
 
   /** Текущий счёт без победного бонуса (для HUD). */
   get liveScore(): number {
-    return Math.round(this.time * 2.5 + this.kills * 12 + (this.player?.level ?? 1) * 65 + this.bossKills * 500);
+    return Math.round(this.time * 2.5 + this.kills * 12 + (this.player?.level ?? 1) * 65 + this.bossKills * 500 + this.artifactBonus);
   }
 
   /** Сколько секунд осталось до следующего босса в бесконечном режиме. */
@@ -2377,7 +2582,8 @@ export class Game {
       const dx = p.x - pk.x;
       const dy = p.y - pk.y;
       const d = Math.hypot(dx, dy);
-      if (d <= stats.pickupRadius) pk.magnet = true;
+      const magnetRadius = pk.artifactId ? stats.pickupRadius * 1.35 : stats.pickupRadius;
+      if (d <= magnetRadius) pk.magnet = true;
       if (pk.magnet) {
         const speed = 420 + Math.max(0, 280 - d) * 1.8 + this.time * 0.2;
         const step = Math.min(d, speed * dt);
@@ -2386,7 +2592,13 @@ export class Game {
           pk.y += (dy / d) * step;
         }
       }
-      if (Math.hypot(p.x - pk.x, p.y - pk.y) <= 24) {
+      const collectDist = pk.artifactId ? 38 : 24;
+      if (Math.hypot(p.x - pk.x, p.y - pk.y) <= collectDist) {
+        if (pk.artifactId) {
+          this.grantArtifact(pk.artifactId, 'miniboss');
+          p.pickupFlash = 0.3;
+          continue;
+        }
         this.sfx('pickup');
         this.gainXp(pk.value * stats.xpMult);
         if (pk.heal > 0) p.hp = Math.min(stats.maxHp, p.hp + pk.heal);
@@ -2416,10 +2628,12 @@ export class Game {
     if (p.level >= LEVEL_CAP || allAttrsMaxed(p.attrs)) return;
     p.xp += rawAmount;
     let leveled = false;
+    const milestoneLevels: number[] = [];
     while (p.xp >= p.xpToNext && p.level < LEVEL_CAP) {
       p.xp -= p.xpToNext;
       p.level++;
       p.pendingLevelUps++;
+      if (p.level % 10 === 0) milestoneLevels.push(p.level);
       p.xpToNext = xpRequired(p.level);
       leveled = true;
       if (p.level >= LEVEL_CAP) {
@@ -2442,6 +2656,10 @@ export class Game {
       });
       this.fx.floater(p.x, p.y - 70, `УРОВЕНЬ ${p.level}!`, '#7ef0ff', 28, true);
       this.pushLog(`Уровень ${p.level}`);
+    }
+    // Каждые 10 уровней герой получает артефакт
+    for (const _milestone of milestoneLevels) {
+      this.grantRandomArtifact('level');
     }
     if (p.pendingLevelUps > 0 && this.state === 'running') {
       this.openLevelUp();
@@ -2510,7 +2728,7 @@ export class Game {
   // ── Победа и поражение ─────────────────────────────────────────────────────
 
   getScore(victory: boolean): number {
-    const base = this.time * 2.5 + this.kills * 12 + this.player.level * 65 + this.bossKills * 500;
+    const base = this.time * 2.5 + this.kills * 12 + this.player.level * 65 + this.bossKills * 500 + this.artifactBonus;
     return Math.round(base + (victory ? 2500 : 0));
   }
 
@@ -2529,6 +2747,7 @@ export class Game {
       score: this.getScore(victory),
       abilities: getUnlockedAbilityIds(this.hero.id, this.player.attrs),
       attrs: { ...this.player.attrs },
+      artifacts: [...this.player.artifacts],
     };
   }
 
@@ -2759,6 +2978,52 @@ export class Game {
   }
 
   private drawPickup(ctx: Ctx, pk: Pickup, t: number): void {
+    if (pk.artifactId) {
+      const art = ARTIFACTS[pk.artifactId];
+      const floatY = Math.sin(t * 3.2 + pk.seed) * 4;
+      const pulse = 0.75 + Math.sin(t * 5 + pk.seed) * 0.25;
+      ctx.save();
+      // Лучик и тень на земле
+      ctx.save();
+      ctx.globalAlpha = 0.22 + pulse * 0.12;
+      fillEllipse(ctx, pk.x, pk.y + 8, 20, 8, '#ffd15c');
+      ctx.globalAlpha = 0.2 + pulse * 0.1;
+      ctx.fillStyle = art.color;
+      ctx.beginPath();
+      ctx.moveTo(pk.x - 15, pk.y + 4);
+      ctx.lineTo(pk.x - 5, pk.y - 90);
+      ctx.lineTo(pk.x + 5, pk.y - 90);
+      ctx.lineTo(pk.x + 15, pk.y + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      ctx.translate(pk.x, pk.y - 10 + floatY);
+      glow(ctx, 0, 0, 50 + pulse * 10, art.color, 0.65);
+      // Вращающиеся лучи
+      ctx.save();
+      ctx.rotate(t * 0.9 + pk.seed);
+      ctx.strokeStyle = '#ffe9a6';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 6; i++) {
+        ctx.rotate(Math.PI / 3);
+        ctx.beginPath();
+        ctx.moveTo(0, -28);
+        ctx.lineTo(0, -38 - pulse * 4);
+        ctx.stroke();
+      }
+      ctx.restore();
+      fillCircle(ctx, 0, 0, 22, '#fff4d6', COLORS.ink, 4);
+      fillCircle(ctx, 0, 0, 17, art.color);
+      drawStar(ctx, -17, -16, 5.5, '#fff4d6', COLORS.ink, 2, t * 2);
+      drawStar(ctx, 19, 13, 4, '#ffe27a', COLORS.ink, 1.8, -t * 2);
+      ctx.font = '19px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(art.icon, 0, 1);
+      ctx.restore();
+      return;
+    }
     const bob = Math.sin(t * 4 + pk.seed) * 3;
     const pulse = 0.75 + Math.sin(t * 6 + pk.seed) * 0.25;
     const color = pk.heal > 0 ? '#8fe07a' : pk.value > 8 ? '#ffd15c' : '#7ef0ff';
@@ -3379,7 +3644,7 @@ export class Game {
   debugApplyBuild(partial: Partial<Record<AttrId, number>>): void {
     const p = this.player;
     p.attrs = { ...p.attrs, ...partial };
-    this.stats = deriveStats(this.hero, p.attrs);
+    this.stats = deriveStats(this.hero, p.attrs, p.artifacts);
     p.hp = this.stats.maxHp;
     p.maxDashCharges = this.stats.dashCharges;
     p.dashCharges = p.maxDashCharges;
