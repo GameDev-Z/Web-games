@@ -977,4 +977,95 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(result.giftArrived).toBe(true);
     expect(result.shieldAbsorbed).toBe(true);
   });
+
+  test('рероллы карточек артефактов: 3 в сюжете и +1 каждые 2 минуты в бесконечном режиме', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('iskra', 'story'));
+    await page.waitForTimeout(250);
+    const initial = await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 9999;
+      let guard = 0;
+      while (g.player.level < 10 && guard++ < 120) {
+        g.debugGainXp(g.player.xpToNext + 1);
+        while (g.state === 'levelup') g.chooseAttribute(g.levelUpChoices[0]);
+      }
+      return { state: g.state, offer: [...g.artifactOffer], rerolls: g.rerollsLeft };
+    });
+    expect(initial.state).toBe('artifact');
+    expect(initial.rerolls).toBe(3);
+    expect(initial.offer).toHaveLength(3);
+
+    await expect(page.locator('.artifact-modal .artifact-reroll-chip')).toContainText('Рероллы: 3');
+    await expect(page.locator('.artifact-reroll-btn')).toBeEnabled();
+    await expect(page.locator('.artifact-reroll-btn')).toContainText('Реролл карточек');
+    await expect(page.locator('.artifact-reroll-btn')).toContainText('3');
+    await expect(page.locator('.artifact-reroll-btn kbd')).toHaveText('R');
+
+    // Реролл кнопкой: анимация, новые три карточки (без прежних), счётчик уменьшается
+    await page.locator('.artifact-reroll-btn').click();
+    await expect(page.locator('.artifact-modal.is-rerolling')).toHaveCount(1);
+    await page.waitForTimeout(520);
+    const afterButton = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        offer: [...g.artifactOffer],
+        rerolls: g.rerollsLeft,
+        rerolledClass: document.querySelector('.artifact-modal')?.classList.contains('is-rerolled'),
+        cardIds: [...document.querySelectorAll<HTMLElement>('.artifact-choice-card')].map((c) => c.dataset.artifact),
+      };
+    });
+    expect(afterButton.rerolls).toBe(2);
+    expect(afterButton.rerolledClass).toBe(true);
+    expect(afterButton.offer).toHaveLength(3);
+    expect(afterButton.cardIds).toEqual(afterButton.offer);
+    for (const id of afterButton.offer) expect(initial.offer).not.toContain(id);
+    await expect(page.locator('.artifact-modal .artifact-reroll-chip')).toContainText('Рероллы: 2');
+
+    // Реролл клавишей R
+    await page.keyboard.press('r');
+    await page.waitForTimeout(520);
+    const afterKey = await page.evaluate(() => ({ offer: [...window.__game.artifactOffer], rerolls: window.__game.rerollsLeft, state: window.__game.state }));
+    expect(afterKey.rerolls).toBe(1);
+    expect(afterKey.offer).toHaveLength(3);
+    expect(afterKey.state).toBe('artifact');
+    await expect(page.locator('.artifact-modal .artifact-reroll-chip')).toContainText('Рероллы: 1');
+
+    // Выбираем карточку; в сюжете рероллы не восстанавливаются со временем
+    await page.locator('.artifact-choice-card').first().click();
+    await page.waitForTimeout(700);
+    const storyAfter = await page.evaluate(async () => {
+      const g = window.__game;
+      g.player.invuln = 9999;
+      g.debugSetTime(125);
+      await new Promise((r) => setTimeout(r, 300));
+      return { state: g.state, rerolls: g.rerollsLeft, artifacts: g.player.artifacts.length };
+    });
+    expect(storyAfter.state).toBe('running');
+    expect(storyAfter.rerolls).toBe(1);
+    expect(storyAfter.artifacts).toBe(1);
+
+    // Бесконечный режим: 3 базовых, +1 на 2:00 и ещё +1 на 4:00
+    await page.evaluate(() => window.__app.startRun('iskra', 'endless'));
+    await page.waitForTimeout(250);
+    const endlessStart = await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 9999;
+      g.debugSetTime(119.5);
+      return g.rerollsLeft;
+    });
+    expect(endlessStart).toBe(3);
+    await page.waitForTimeout(900);
+    const atTwoMinutes = await page.evaluate(() => ({ rerolls: window.__game.rerollsLeft, time: window.__game.time }));
+    expect(atTwoMinutes.time).toBeGreaterThanOrEqual(120);
+    expect(atTwoMinutes.rerolls).toBe(4);
+    await expect(page.locator('.toast--reroll')).toContainText('Реролл +1');
+    await expect(page.locator('.toast--reroll')).toContainText('4');
+    const atFourMinutes = await page.evaluate(async () => {
+      const g = window.__game;
+      g.debugSetTime(240.5);
+      await new Promise((r) => setTimeout(r, 300));
+      return g.rerollsLeft;
+    });
+    expect(atFourMinutes).toBe(5);
+  });
 });

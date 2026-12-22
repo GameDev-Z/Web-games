@@ -494,7 +494,7 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
         }).join('')}
       </div>
       <h3 class="howto-subtitle">20 артефактов</h3>
-      <p class="howto-lead-small">Каждые 10 уровней и с реликвии минибосса герой выбирает один из трёх артефактов на величественных карточках. Повторные не выпадают; когда собраны все 20, награда превращается в +25 HP и +250 очков. Сила артефактов растёт от Удачи, а «Счастливая монетка» усиливает все остальные.</p>
+      <p class="howto-lead-small">Каждые 10 уровней и с реликвии минибосса герой выбирает один из трёх артефактов на величественных карточках. Карточки можно перевыбрать (реролл, клавиша R): в сюжете даётся 3 реролла на забег, в бесконечном — 3 базовых и ещё +1 за каждые 2 минуты. Повторные не выпадают; когда собраны все 20, награда превращается в +25 HP и +250 очков. Сила артефактов растёт от Удачи, а «Счастливая монетка» усиливает все остальные.</p>
       <div class="artifact-gallery">
         ${ARTIFACT_LIST.map(
           (a) => `<article class="artifact-card rarity--${a.rarity}" style="--art-color:${a.color}">
@@ -635,7 +635,7 @@ export function artifactChoiceTemplate(p: ArtifactChoicePayload): string {
   return `
     <div class="modal-backdrop modal-backdrop--artifact" role="presentation">
       <div class="artifact-ambient" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div class="modal artifact-modal" role="dialog" aria-modal="true" aria-label="Выбор артефакта">
+      <div class="modal artifact-modal ${p.rerolled ? 'is-rerolled' : ''}" role="dialog" aria-modal="true" aria-label="Выбор артефакта">
         <div class="artifact-rays" aria-hidden="true"></div>
         <div class="artifact-particles" aria-hidden="true">${artifactChoiceSparks()}</div>
         <header class="artifact-head">
@@ -645,10 +645,28 @@ export function artifactChoiceTemplate(p: ArtifactChoicePayload): string {
           <div class="artifact-meta">
             <span class="artifact-meta-chip">Сила артефактов ×${p.power.toFixed(2)}</span>
             <span class="artifact-meta-chip">Выбери 1 из ${p.choices.length}</span>
+            <span class="artifact-meta-chip artifact-reroll-chip">Рероллы: <b>${p.rerollsLeft}</b></span>
           </div>
         </header>
         <div class="artifact-cards artifact-cards--${p.choices.length}">${cards}</div>
-        <div class="artifact-foot">Нажми ${keys} — или кликни по карточке. Выбор окончательный.</div>
+        <div class="artifact-foot">
+          <div class="artifact-foot-keys">Нажми ${keys} — или кликни по карточке. Выбор окончательный.</div>
+          <div class="artifact-reroll-row">
+            <button class="artifact-reroll-btn" data-action="reroll-artifact" ${p.canReroll ? '' : 'disabled'} title="Перевыбрать три карточки (клавиша R)">
+              <span class="artifact-reroll-ic" aria-hidden="true">↻</span>
+              <span>Реролл карточек</span>
+              <b>${p.rerollsLeft}</b>
+              <kbd>R</kbd>
+            </button>
+            <span class="artifact-reroll-hint">${
+              p.canReroll
+                ? 'Перевыбрать три карточки'
+                : p.rerollsLeft <= 0
+                  ? 'Рероллы закончились'
+                  : 'Других артефактов не осталось'
+            }</span>
+          </div>
+        </div>
       </div>
     </div>`;
 }
