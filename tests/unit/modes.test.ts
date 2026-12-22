@@ -62,12 +62,38 @@ describe('story mode structure', () => {
     expect(firstWaveByKind.size).toBe(15);
   });
 
-  it('announces new enemies only on unlock waves', () => {
-    expect(newKindsOnWave('story', 0).sort()).toEqual(['bat', 'slime']);
-    expect(newKindsOnWave('story', 1)).toEqual(['mushroom']);
-    expect(newKindsOnWave('story', 7).sort()).toEqual(['frost', 'leech', 'wisp']);
-    expect(newKindsOnWave('story', 8)).toEqual([]);
-    expect(newKindsOnWave('story', 11)).toEqual([]);
+  it('introduces enemies gradually: 4 base kinds on wave 1 and one new kind per wave afterwards', () => {
+    expect(newKindsOnWave('story', 0).sort()).toEqual(['bat', 'mushroom', 'slime', 'spider']);
+    expect(newKindsOnWave('story', 1)).toEqual(['skeleton']);
+    expect(newKindsOnWave('story', 2)).toEqual(['ghost']);
+    expect(newKindsOnWave('story', 3)).toEqual(['imp']);
+    expect(newKindsOnWave('story', 4)).toEqual(['hound']);
+    expect(newKindsOnWave('story', 5)).toEqual(['bomber']);
+    expect(newKindsOnWave('story', 6)).toEqual(['golem']);
+    expect(newKindsOnWave('story', 7)).toEqual(['crow']);
+    expect(newKindsOnWave('story', 8)).toEqual(['pumpkin']);
+    expect(newKindsOnWave('story', 9)).toEqual(['frost']);
+    expect(newKindsOnWave('story', 10)).toEqual(['leech']);
+    expect(newKindsOnWave('story', 11)).toEqual(['wisp']);
+    // На каждой волне ровно один новый вид, кроме первой (там базовый набор)
+    for (let i = 1; i < STORY_WAVES.length; i++) {
+      expect(newKindsOnWave('story', i)).toHaveLength(1);
+    }
+  });
+
+  it('every wave keeps previously unlocked kinds in its pool', () => {
+    for (let i = 1; i < STORY_WAVES.length; i++) {
+      const prev = new Set(STORY_WAVES[i - 1].pool.map((e) => e.kind));
+      const current = new Set(STORY_WAVES[i].pool.map((e) => e.kind));
+      for (const kind of prev) expect(current.has(kind)).toBe(true);
+      const fresh = newKindsOnWave('story', i);
+      for (const kind of fresh) {
+        expect(current.has(kind)).toBe(true);
+        const weight = STORY_WAVES[i].pool.find((e) => e.kind === kind)?.weight ?? 0;
+        // Новый вид в своей волне получает повышенный вес
+        expect(weight).toBeGreaterThanOrEqual(2.5);
+      }
+    }
   });
 
   it('scales enemy stats through the story', () => {
@@ -80,10 +106,12 @@ describe('story mode structure', () => {
 });
 
 describe('endless mode', () => {
-  it('unlocks all 15 kinds over the first 8 waves and keeps all afterwards', () => {
-    expect(endlessUnlockedKinds(0).sort()).toEqual(['bat', 'slime']);
-    expect(endlessUnlockedKinds(7)).toHaveLength(15);
-    expect(endlessUnlockedKinds(8)).toHaveLength(15);
+  it('unlocks kinds gradually over the first 12 waves and keeps all afterwards', () => {
+    expect(endlessUnlockedKinds(0).sort()).toEqual(['bat', 'mushroom', 'slime', 'spider']);
+    expect(endlessUnlockedKinds(1)).toHaveLength(5);
+    expect(endlessUnlockedKinds(7)).toHaveLength(11);
+    expect(endlessUnlockedKinds(10)).toHaveLength(14);
+    expect(endlessUnlockedKinds(11)).toHaveLength(15);
     expect(endlessUnlockedKinds(30)).toHaveLength(15);
   });
 

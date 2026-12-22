@@ -168,9 +168,9 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     await page.waitForTimeout(350);
     const wave2 = await page.evaluate(() => ({ index: window.__game.waveStatus.index, name: window.__game.waveStatus.name, text: document.querySelector('[data-hud="wave-name"]')?.textContent }));
     expect(wave2.index).toBe(1);
-    expect(wave2.name).toBe('Шёпот грибницы');
+    expect(wave2.name).toBe('Костяной дозор');
     expect(wave2.text).toContain('Волна 2/12');
-    await expect(page.locator('.toast-layer')).toContainText('Шёпот грибницы');
+    await expect(page.locator('.toast-layer')).toContainText('Костяной дозор');
 
     // Полночь: появляется босс
     await page.evaluate(() => {
