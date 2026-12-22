@@ -4564,7 +4564,206 @@ export class Game {
   /** Отрисовка врага: фирменный спрайт из enemyArt.ts. */
   protected drawEnemy(ctx: Ctx, enemy: Enemy, t: number): void {
     drawEnemyArt(ctx, enemy, t, this.time);
+    this.drawEnemyStatusFx(ctx, enemy, t);
     this.drawEnemyHealthBar(ctx, enemy);
+  }
+
+  /** Анимации стихийных статусов на врагах: горение, отравление, шок и замедление. */
+  protected drawEnemyStatusFx(ctx: Ctx, enemy: Enemy, t: number): void {
+    if (enemy.hp <= 0 || enemy.intangible) return;
+    const now = this.time;
+    if (now < enemy.slowUntil && enemy.kind !== 'frost') this.drawFrostStatusFx(ctx, enemy, t);
+    if (now < enemy.burnUntil) this.drawBurningStatusFx(ctx, enemy, t);
+    if (now < enemy.poisonUntil) this.drawPoisonStatusFx(ctx, enemy, t);
+    if (now < enemy.shockUntil) this.drawShockStatusFx(ctx, enemy, t);
+  }
+
+  /** Горящий враг: языки пламени, тлеющая земля и взлетающие искры. */
+  private drawBurningStatusFx(ctx: Ctx, enemy: Enemy, t: number): void {
+    const r = enemy.radius;
+    const seed = enemy.seed;
+    const pulse = 0.7 + Math.sin(t * 11 + seed) * 0.3;
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    // Тлеющая земля под врагом
+    ctx.globalAlpha = 0.16 + pulse * 0.1;
+    fillEllipse(ctx, 0, r * 0.55, r * 1.15, r * 0.42, '#ff7a3d');
+    ctx.globalAlpha = 0.55 + pulse * 0.25;
+    glow(ctx, 0, 0, r * 1.7, '#ff8a3d', 0.35 + pulse * 0.18);
+    // Языки пламени вокруг тела
+    const flames = 5;
+    for (let i = 0; i < flames; i++) {
+      const ph = t * 9 + seed + i * 1.73;
+      const fx = (i - (flames - 1) / 2) * r * 0.38 + Math.sin(t * 5.2 + i * 1.4 + seed) * r * 0.1;
+      const baseY = r * 0.28 + Math.abs(i - 2) * r * 0.06;
+      const height = r * (0.88 + Math.sin(ph) * 0.26) * (i === 2 ? 1.2 : 0.86);
+      const width = r * 0.25;
+      const sway = Math.sin(ph * 1.25) * width * 0.45;
+      // Внешнее пламя
+      ctx.globalAlpha = 0.88;
+      ctx.beginPath();
+      ctx.moveTo(fx - width, baseY);
+      ctx.quadraticCurveTo(fx - width * 1.25, baseY - height * 0.5, fx + sway, baseY - height);
+      ctx.quadraticCurveTo(fx + width * 1.15, baseY - height * 0.45, fx + width, baseY);
+      ctx.quadraticCurveTo(fx, baseY + width * 0.35, fx - width, baseY);
+      ctx.closePath();
+      ctx.fillStyle = i % 2 === 0 ? '#ff7a3d' : '#ff9442';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(120, 32, 24, 0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      // Внутреннее жёлтое пламя
+      ctx.beginPath();
+      ctx.moveTo(fx - width * 0.5, baseY);
+      ctx.quadraticCurveTo(fx - width * 0.62, baseY - height * 0.42, fx + sway * 0.7, baseY - height * 0.68);
+      ctx.quadraticCurveTo(fx + width * 0.6, baseY - height * 0.34, fx + width * 0.5, baseY);
+      ctx.closePath();
+      ctx.fillStyle = '#ffd15c';
+      ctx.fill();
+      // Яркое ядро
+      ctx.beginPath();
+      ctx.moveTo(fx - width * 0.22, baseY);
+      ctx.quadraticCurveTo(fx - width * 0.22, baseY - height * 0.25, fx + sway * 0.4, baseY - height * 0.38);
+      ctx.quadraticCurveTo(fx + width * 0.26, baseY - height * 0.2, fx + width * 0.22, baseY);
+      ctx.closePath();
+      ctx.fillStyle = '#fff4d6';
+      ctx.fill();
+    }
+    // Взлетающие искры
+    for (let i = 0; i < 4; i++) {
+      const cycle = ((t * 1.35 + i * 0.27 + seed) % 1 + 1) % 1;
+      const ex = Math.sin(t * 3 + i * 2.1 + seed) * r * 0.85;
+      const ey = r * 0.2 - cycle * r * 2.1;
+      ctx.globalAlpha = (1 - cycle) * 0.9;
+      fillCircle(ctx, ex, ey, 2.2 + (i % 2) * 1.1, i % 2 === 0 ? '#ffe27a' : '#ffb347');
+    }
+    ctx.restore();
+  }
+
+  /** Отравленный враг: токсичная лужа, поднимающиеся пузыри и зелёная дымка. */
+  private drawPoisonStatusFx(ctx: Ctx, enemy: Enemy, t: number): void {
+    const r = enemy.radius;
+    const seed = enemy.seed;
+    const pulse = 0.7 + Math.sin(t * 6 + seed) * 0.3;
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    // Токсичная лужа под ногами
+    ctx.globalAlpha = 0.18 + pulse * 0.1;
+    fillEllipse(ctx, 0, r * 0.58, r * 1.08, r * 0.38, '#7ed957');
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = '#b9ef5a';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([6, 6]);
+    ctx.lineDashOffset = -t * 14;
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.58, r * 1.05, r * 0.36, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Зелёная дымка
+    ctx.globalAlpha = 0.18 + pulse * 0.09;
+    fillCircle(ctx, 0, -r * 0.1, r * 1.16, '#9be564');
+    // Извивающиеся струйки токсичного тумана
+    ctx.globalAlpha = 0.38;
+    ctx.strokeStyle = '#a7e86a';
+    ctx.lineWidth = Math.max(2, r * 0.11);
+    ctx.lineCap = 'round';
+    for (let side = 0; side < 2; side++) {
+      ctx.beginPath();
+      for (let j = 0; j <= 4; j++) {
+        const px = (side === 0 ? -1 : 1) * r * 0.58 + Math.sin(t * 3 + j * 0.9 + side * 2.2 + seed) * r * 0.19;
+        const py = r * 0.28 - j * r * 0.4;
+        if (j === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    // Пузыри, поднимающиеся вверх
+    for (let i = 0; i < 5; i++) {
+      const cycle = ((t * 0.8 + i * 0.19 + seed) % 1 + 1) % 1;
+      const bx = Math.sin(t * 2.2 + i * 1.9 + seed) * r * 0.78 + (i - 2) * r * 0.12;
+      const by = r * 0.34 - cycle * r * 2.15;
+      const br = r * (0.17 + (i % 3) * 0.04) * (0.7 + cycle * 0.55);
+      ctx.globalAlpha = (1 - cycle * 0.7) * 0.86;
+      fillCircle(ctx, bx, by, br, 'rgba(160, 232, 102, 0.55)', '#6fae2f', 2);
+      ctx.globalAlpha = (1 - cycle) * 0.9;
+      fillCircle(ctx, bx - br * 0.3, by - br * 0.3, Math.max(1.4, br * 0.28), '#f3ffd0');
+    }
+    // Мелкие капли яда
+    for (let i = 0; i < 3; i++) {
+      const drip = ((t * 1.15 + i * 0.33 + seed) % 1 + 1) % 1;
+      const dx = (i - 1) * r * 0.55 + Math.sin(t * 4 + i + seed) * r * 0.08;
+      const dy = -r * 0.55 - (1 - drip) * r * 0.45;
+      ctx.globalAlpha = 0.55 * drip;
+      fillCircle(ctx, dx, dy, Math.max(1.4, r * 0.075), '#d7ff8a');
+    }
+    ctx.restore();
+  }
+
+  /** Замедленный враг: морозные искры и холодное кольцо у ног. */
+  private drawFrostStatusFx(ctx: Ctx, enemy: Enemy, t: number): void {
+    const r = enemy.radius;
+    const seed = enemy.seed;
+    const pulse = 0.65 + Math.sin(t * 5 + seed) * 0.35;
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    ctx.globalAlpha = 0.18 + pulse * 0.1;
+    fillEllipse(ctx, 0, r * 0.56, r * 0.98, r * 0.32, '#8fe0ff');
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = '#9fe9ff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.56, r * 0.94, r * 0.3, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 3; i++) {
+      const a = t * 1.3 + (i / 3) * Math.PI * 2 + seed;
+      const sx = Math.cos(a) * r * 0.95;
+      const sy = -r * 0.1 + Math.sin(a) * r * 0.55;
+      ctx.globalAlpha = 0.55 + Math.sin(t * 6 + i) * 0.25;
+      drawStar(ctx, sx, sy, Math.max(3, r * 0.16), '#d7f7ff', COLORS.ink, 1.4, a);
+    }
+    ctx.restore();
+  }
+
+  /** Шокированный враг: мерцающие электрические дуги вокруг тела. */
+  private drawShockStatusFx(ctx: Ctx, enemy: Enemy, t: number): void {
+    const r = enemy.radius;
+    const seed = enemy.seed;
+    const flicker = Math.sin(t * 28 + seed * 3) * 0.5 + 0.5;
+    if (flicker < 0.22) return;
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    ctx.globalAlpha = 0.45 + flicker * 0.45;
+    ctx.strokeStyle = '#ffe27a';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let arc = 0; arc < 2; arc++) {
+      const dir = arc === 0 ? 1 : -1;
+      const points = 4;
+      ctx.beginPath();
+      for (let i = 0; i <= points; i++) {
+        const a = -0.9 + (i / points) * 1.8;
+        const jitter = Math.sin(t * 42 + i * 2.7 + arc * 3.1 + seed) * r * 0.12;
+        const px = dir * (Math.cos(a) * r * 1.02 + jitter);
+        const py = Math.sin(a) * r * 1.1 - r * 0.08;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffe27a';
+      ctx.lineWidth = 2.4;
+    }
+    // Искры вокруг
+    for (let i = 0; i < 3; i++) {
+      const a = t * 5 + i * 2.1 + seed;
+      const sx = Math.cos(a) * r * (0.85 + (i % 2) * 0.25);
+      const sy = Math.sin(a) * r * 0.65 - r * 0.25;
+      drawStar(ctx, sx, sy, Math.max(3, r * 0.14), i === 0 ? '#fff4d6' : '#ffe27a', COLORS.ink, 1.4, a * 2);
+    }
+    ctx.restore();
   }
 
   protected drawEnemyHealthBar(ctx: Ctx, enemy: Enemy): void {
