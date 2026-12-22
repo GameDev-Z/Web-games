@@ -57,6 +57,33 @@ describe('hostile bestiary', () => {
     }
   });
 
+  it('every enemy has an attack element and elemental weaknesses/resistances', () => {
+    const elements = ['physical', 'fire', 'frost', 'storm', 'poison'];
+    const attackElements = new Set<string>();
+    for (const def of ALL_ENEMY_DEFS) {
+      expect(elements).toContain(def.element);
+      attackElements.add(def.element);
+      const res = def.resist ?? {};
+      const entries = Object.entries(res);
+      expect(entries.length).toBeGreaterThanOrEqual(2);
+      for (const [element, value] of entries) {
+        expect(elements).toContain(element);
+        expect(element).not.toBe('physical');
+        expect(value).toBeGreaterThanOrEqual(-0.5);
+        expect(value).toBeLessThanOrEqual(0.95);
+      }
+      // У каждого моба есть хотя бы одна слабость или заметное сопротивление
+      expect(entries.some(([, value]) => Math.abs(value) >= 0.2)).toBe(true);
+    }
+    expect(attackElements).toEqual(new Set(['physical', 'fire', 'frost', 'storm', 'poison']));
+    // Стихийные тематические враги
+    expect(ENEMY_DEFS.slime.resist?.fire).toBeLessThan(0);
+    expect(ENEMY_DEFS.frost.resist?.frost).toBeGreaterThan(0.7);
+    expect(ENEMY_DEFS.imp.resist?.fire).toBeGreaterThan(0.5);
+    expect(ENEMY_DEFS.frost.element).toBe('frost');
+    expect(ENEMY_DEFS.imp.element).toBe('fire');
+  });
+
   it('boss is significantly stronger than regular mobs', () => {
     const maxRegularHp = Math.max(...ENEMY_DEF_LIST.map((e) => e.hp));
     expect(BOSS_DEF.hp).toBeGreaterThan(maxRegularHp * 10);

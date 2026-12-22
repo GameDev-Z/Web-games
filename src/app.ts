@@ -2,7 +2,7 @@ import { Game } from './game/Game';
 import { AudioEngine } from './game/audio';
 import { Input } from './game/input';
 import { HEROES, HERO_LIST } from './game/heroes';
-import { ATTR_DEFS, ABILITIES, getUnlockedAbilityIds } from './game/upgrades';
+import { ATTR_DEFS, getUnlockedAbilityIds } from './game/upgrades';
 import { STORAGE_KEYS, HERO_IDS, STORY_WAVE_COUNT } from './game/constants';
 import type { AbilityDef, AnyEnemyKind, AttrId, HeroId, ModeId, RunStats } from './game/types';
 import { drawHeroPortrait } from './game/render/heroArt';
@@ -137,7 +137,7 @@ export class App {
   private bindGameEvents(): void {
     this.game.on('levelup', (p) => {
       if (this.screen === 'game' && this.hud) {
-        this.hud.modalRoot.innerHTML = levelUpTemplate(p.level, p.choices, this.game.player.attrs);
+        this.hud.modalRoot.innerHTML = levelUpTemplate(p.level, p.choices, this.game.player.attrs, this.game.hero.id);
       }
     });
     this.game.on('levelupResolved', (p) => {
@@ -441,7 +441,8 @@ export class App {
   // ── Запуск забега ──────────────────────────────────────────────────────────
 
   startRun(heroId: HeroId, mode: ModeId): void {
-    this.audio.unlock();
+    // Звук разблокируется только реальным жестом пользователя (pointerdown/keydown),
+    // поэтому здесь не создаём AudioContext принудительно.
     this.clearToasts();
     this.selectedHero = heroId;
     this.mode = mode;
@@ -620,7 +621,7 @@ export class App {
       gameState: g.state,
       level: g.player?.level,
       attrs: g.player?.attrs,
-      abilities: g.player ? getUnlockedAbilityIds(g.player.attrs) : [],
+      abilities: g.player ? getUnlockedAbilityIds(g.hero.id, g.player.attrs) : [],
       wave: g.waveStatus,
       time: g.time,
       kills: g.kills,
@@ -633,5 +634,4 @@ export class App {
   }
 }
 
-// Вспомогательный реэкспорт, чтобы шаблоны и тесты могли использовать одинаковые данные
-export { ABILITIES };
+// (реэкспорт удалён: способности теперь живут в heroAbilities.ts)

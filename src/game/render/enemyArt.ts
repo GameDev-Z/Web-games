@@ -1951,7 +1951,17 @@ export function drawEnemyPortrait(
     telegraph: 0,
     seed: 1.3,
     isBoss: kind === 'boss',
+    isMiniboss: false,
     hpScale: 1,
+    element: def.element,
+    resist: def.resist ? { ...def.resist } : {},
+    burnUntil: 0,
+    burnDps: 0,
+    burnTick: 0,
+    poisonUntil: 0,
+    poisonDps: 0,
+    poisonTick: 0,
+    shockUntil: 0,
   };
   if (kind === 'boss') {
     dummy.boss = {

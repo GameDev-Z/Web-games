@@ -23,6 +23,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 3,
     cost: 1,
     color: '#8fe06b',
+    element: 'poison', resist: { fire: -0.3, poison: 0.6 },
   },
   bat: {
     kind: 'bat',
@@ -39,6 +40,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 3,
     cost: 1,
     color: '#b18cff',
+    element: 'physical', resist: { storm: -0.3, poison: 0.3 },
   },
   mushroom: {
     kind: 'mushroom',
@@ -55,6 +57,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 4,
     cost: 2,
     color: '#ff7a8a',
+    element: 'poison', resist: { fire: -0.4, poison: 0.8 },
   },
   skeleton: {
     kind: 'skeleton',
@@ -71,6 +74,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 5,
     cost: 2.5,
     color: '#e8e3d5',
+    element: 'physical', resist: { fire: -0.15, poison: 0.6 },
   },
   ghost: {
     kind: 'ghost',
@@ -87,6 +91,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 5,
     cost: 2.5,
     color: '#9fe9ff',
+    element: 'frost', resist: { frost: 0.6, poison: 0.6, fire: -0.2, storm: -0.25 },
   },
   spider: {
     kind: 'spider',
@@ -103,6 +108,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 5,
     cost: 2.5,
     color: '#9b7bff',
+    element: 'poison', resist: { fire: -0.35, poison: 0.4 },
   },
   bomber: {
     kind: 'bomber',
@@ -119,6 +125,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 5,
     cost: 2.5,
     color: '#ffb347',
+    element: 'fire', resist: { fire: 0.7, frost: -0.3, poison: -0.2 },
   },
   hound: {
     kind: 'hound',
@@ -135,6 +142,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 6,
     cost: 3,
     color: '#e6ddc7',
+    element: 'physical', resist: { frost: 0.3, poison: 0.2, storm: -0.2 },
   },
   golem: {
     kind: 'golem',
@@ -151,6 +159,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 12,
     cost: 5,
     color: '#9aa7b5',
+    element: 'physical', resist: { fire: 0.2, frost: 0.25, storm: -0.25, poison: 0.9 },
   },
   imp: {
     kind: 'imp',
@@ -167,6 +176,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 6,
     cost: 3,
     color: '#ff7a45',
+    element: 'fire', resist: { fire: 0.8, frost: -0.4, poison: -0.1 },
   },
   pumpkin: {
     kind: 'pumpkin',
@@ -183,6 +193,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 10,
     cost: 4,
     color: '#ff9f43',
+    element: 'physical', resist: { fire: 0.35, frost: 0.2, poison: 0.5, storm: -0.2 },
   },
   crow: {
     kind: 'crow',
@@ -199,6 +210,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 8,
     cost: 4,
     color: '#6d6aa8',
+    element: 'physical', resist: { storm: 0.5, fire: -0.2, poison: 0.3 },
   },
   frost: {
     kind: 'frost',
@@ -215,6 +227,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 8,
     cost: 3.5,
     color: '#8fe0ff',
+    element: 'frost', resist: { frost: 0.9, fire: -0.45, poison: 0.2 },
   },
   leech: {
     kind: 'leech',
@@ -231,6 +244,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 8,
     cost: 3,
     color: '#7b5bc9',
+    element: 'poison', resist: { poison: 0.5, fire: -0.25, frost: -0.15 },
   },
   wisp: {
     kind: 'wisp',
@@ -247,6 +261,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     xp: 9,
     cost: 4,
     color: '#ff8fc7',
+    element: 'storm', resist: { storm: 0.5, poison: 0.3, frost: -0.2, fire: -0.1 },
   },
 };
 
@@ -266,6 +281,7 @@ export const BOSS_DEF: EnemyDef = {
   xp: 150,
   cost: 999,
   color: '#7b4bd1',
+    element: 'storm', resist: { fire: 0.15, frost: 0.15, storm: 0.3, poison: 0.2 },
   isBoss: true,
 };
 
@@ -334,7 +350,17 @@ export function createEnemy(game: Game, def: EnemyDef, id: number, x: number, y:
     telegraph: 0,
     seed: game.rng.angle(),
     isBoss: def.kind === 'boss',
+    isMiniboss: def.isMiniboss ?? false,
     hpScale: hpMult,
+    element: def.element,
+    resist: def.resist ? { ...def.resist } : {},
+    burnUntil: 0,
+    burnDps: 0,
+    burnTick: 0,
+    poisonUntil: 0,
+    poisonDps: 0,
+    poisonTick: 0,
+    shockUntil: 0,
   };
 
   if (def.kind === 'boss') {
@@ -394,7 +420,7 @@ export function handleEnemyDeath(game: Game, enemy: Enemy): void {
       break;
     }
     case 'bomber': {
-      game.scheduleEnemyBlast(enemy.x, enemy.y, 100, 0.55, enemy.baseDamage * 2.3, 'bomber', '#ff8a3d');
+      game.scheduleEnemyBlast(enemy.x, enemy.y, 100, 0.55, enemy.baseDamage * 2.3, 'bomber', '#ff8a3d', 'fire');
       break;
     }
     default:
@@ -578,12 +604,12 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
             y: enemy.y + Math.sin(ang) * 20 - 8,
             vx: Math.cos(a) * 280,
             vy: Math.sin(a) * 280,
-            radius: 9,
-            damage: enemy.damage * 0.85,
+            radius: 10,
+            damage: enemy.damage * 0.8,
             color: '#eaf6ff',
             life: 3.8,
-            slowFactor: 0.55,
-            slowDuration: 1.8,
+            stunDuration: 0.75,
+            element: 'physical',
           });
           enemy.attackCd = 2.6;
           enemy.state = 'chase';
@@ -614,7 +640,7 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
       if (enemy.state === 'fuse') {
         enemy.timer -= dt;
         if (enemy.timer <= 0) {
-          game.scheduleEnemyBlast(enemy.x, enemy.y, 100, 0.06, enemy.baseDamage * 2.3, 'bomber', '#ff8a3d');
+          game.scheduleEnemyBlast(enemy.x, enemy.y, 100, 0.06, enemy.baseDamage * 2.3, 'bomber', '#ff8a3d', 'fire');
           enemy.hp = 0;
         }
         break;
@@ -765,6 +791,7 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
             damage: enemy.damage * 1.15,
             color: '#ff8a3d',
             life: 4.4,
+            element: 'fire',
           });
           enemy.attackCd = 1.95;
           enemy.state = 'chase';
@@ -874,6 +901,7 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
               life: 4.0,
               slowFactor: 0.65,
               slowDuration: 1.3,
+              element: 'frost',
             });
           }
           game.fx.burst(enemy.x, enemy.y - 8, 10, {
@@ -995,6 +1023,7 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
               color: '#ff8fc7',
               life: 3.4,
               homing: 1.9,
+              element: 'storm',
             });
           }
           enemy.attackCd = 3.1;

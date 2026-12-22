@@ -1,4 +1,5 @@
-import { ATTR_DEFS, ATTR_LIST, ABILITIES, allAttrsMaxed, getThresholdStatus, getUnlockedAbilityIds } from '../game/upgrades';
+import { ATTR_DEFS, ATTR_LIST, allAttrsMaxed, getThresholdStatus, getUnlockedAbilityIds } from '../game/upgrades';
+import { HERO_ABILITY_MAP } from '../game/heroAbilities';
 import { STORY_BOSS_TIME, STORY_WAVE_COUNT, LEVEL_CAP, ENDLESS_BOSS_INTERVAL } from '../game/constants';
 import type { Game } from '../game/Game';
 import type { AttrId } from '../game/types';
@@ -120,7 +121,7 @@ export class HudController {
     this.bossPhase = this.els['boss-phase'];
 
     this.els['hero-name'].textContent = game.hero.name;
-    this.els['hero-title'].textContent = game.hero.title;
+    this.els['hero-title'].innerHTML = `${game.hero.title} <b class="hud-elem" style="--elem-color:${game.hero.elementColor}">${game.hero.elementName}</b>`;
 
     // Портрет в HUD
     const portrait = this.root.querySelector<HTMLCanvasElement>('[data-hud-portrait]');
@@ -216,7 +217,7 @@ export class HudController {
       this.lastAttrSig = attrSig;
       this.renderAttrs(p.attrs);
     }
-    const abilities = getUnlockedAbilityIds(p.attrs);
+    const abilities = getUnlockedAbilityIds(this.game.hero.id, p.attrs);
     const abilitySig = abilities.join(',');
     if (abilitySig !== this.lastAbilitySig) {
       this.lastAbilitySig = abilitySig;
@@ -235,18 +236,22 @@ export class HudController {
   }
 
   private renderAttrs(attrs: Record<AttrId, number>): void {
+    const heroId = this.game.hero.id;
     const html = ATTR_LIST.map((attr) => {
       const val = attrs[attr.id];
-      const statuses = getThresholdStatus(attr.id, val);
+      const statuses = getThresholdStatus(heroId, attr.id, val);
       const nextIndex = statuses.findIndex((s) => !s.unlocked);
+      const title = attr.passive
+        ? `Пассивный атрибут: ${attr.perPoint}`
+        : `Пороги способностей: ${attr.thresholds.join(' / ')} — ${attr.name}`;
       return `
-        <div class="hud-attr-row ${val >= 10 ? 'is-max' : ''}" style="--attr-color:${attr.color}">
+        <div class="hud-attr-row ${val >= 10 ? 'is-max' : ''} ${attr.passive ? 'is-passive' : ''}" style="--attr-color:${attr.color}">
           <span class="hud-attr-icon">${attr.icon}</span>
           <span class="hud-attr-name">${attr.name}</span>
-          <span class="hud-attr-track" title="Пороги способностей: 3 / 6 / 10">
+          <span class="hud-attr-track" title="${title}">
             <i class="hud-attr-fill" style="width:${val * 10}%"></i>
             ${attr.thresholds
-              .map((a, i) => `<i class="hud-attr-mark ${val >= a.threshold ? 'is-on' : ''} ${i === nextIndex ? 'is-next' : ''}" style="left:${a.threshold * 10}%"></i>`)
+              .map((threshold, i) => `<i class="hud-attr-mark ${val >= threshold ? 'is-on' : ''} ${i === nextIndex ? 'is-next' : ''}" style="left:${threshold * 10}%"></i>`)
               .join('')}
           </span>
           <strong class="hud-attr-val">${val}</strong>
@@ -257,12 +262,12 @@ export class HudController {
 
   private renderAbilities(ids: string[]): void {
     if (ids.length === 0) {
-      this.els['abilities'].innerHTML = `<span class="hud-abilities-empty">Способности откроются на 3 · 6 · 10</span>`;
+      this.els['abilities'].innerHTML = `<span class="hud-abilities-empty">Способности героя откроются на 3 · 6 · 10</span>`;
       return;
     }
     this.els['abilities'].innerHTML = ids
       .map((id) => {
-        const ability = ABILITIES[id as keyof typeof ABILITIES];
+        const ability = HERO_ABILITY_MAP[id];
         if (!ability) return '';
         const attr = ATTR_DEFS[ability.attr];
         return `<span class="hud-ability" style="--attr-color:${attr.color}" title="${ability.name}: ${ability.description}"><i>${ability.icon}</i><b>${ability.name}</b></span>`;

@@ -211,6 +211,12 @@ export class AudioEngine {
 
   /** Вызывается при первом клике/нажатии. */
   unlock(): void {
+    // В headless-автоматизации (navigator.webdriver) инициализация аудиоустройства
+    // в Edge может блокировать главный поток на ~0.5–1 с и ломать тайминги e2e.
+    // Для живых игроков звук работает как обычно; ?audio=1 позволяет включить его и в тестах.
+    if (typeof navigator !== 'undefined' && navigator.webdriver && !window.location.search.includes('audio=1')) {
+      return;
+    }
     if (this.unlocked) {
       if (this.ctx?.state === 'suspended') void this.ctx.resume();
       return;

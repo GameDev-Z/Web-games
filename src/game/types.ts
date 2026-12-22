@@ -4,21 +4,16 @@
 
 export type HeroId = 'iskra' | 'bum' | 'vyuga' | 'klyk' | 'molfar';
 
-export type AttrId = 'power' | 'agility' | 'vitality' | 'arcana';
+export type AttrId = 'power' | 'agility' | 'vitality' | 'arcana' | 'element' | 'resilience' | 'luck';
 
-export type AbilityId =
-  | 'heavy_shot'
-  | 'double_shot'
-  | 'shatter'
-  | 'dash_charge'
-  | 'bladestorm'
-  | 'phantom_step'
-  | 'second_wind'
-  | 'thorn_armor'
-  | 'phoenix'
-  | 'star_magnet'
-  | 'starfall'
-  | 'eclipse';
+/** Четыре «героических» атрибута, открывающих уникальные способности на 3 / 6 / 10. */
+export type CoreAttrId = 'power' | 'agility' | 'vitality' | 'arcana';
+
+/** Стихии: физический урон и 4 стихийных типа. */
+export type ElementId = 'physical' | 'fire' | 'frost' | 'storm' | 'poison';
+
+/** Идентификатор геройской способности: `hero:attr:threshold` (например, `iskra:power:3`). */
+export type AbilityId = string;
 
 export type ModeId = 'story' | 'endless';
 
@@ -59,18 +54,20 @@ export type ProjectileKind =
   | 'hex'
   | 'orb'
   | 'boss_orb'
-  | 'meteor';
+  | 'meteor'
+  | 'crescent';
 
 export type ProjectileTeam = 'player' | 'enemy';
 
 export type HazardKind = 'spore' | 'telegraph';
 
-export type DelayedBlastSource = 'enemy' | 'bomber' | 'meteor' | 'shockwave' | 'phantom';
+export type DelayedBlastSource = 'enemy' | 'bomber' | 'meteor' | 'shockwave' | 'phantom' | 'bomb' | 'miniboss';
 
 // ── Описания (статические данные) ────────────────────────────────────────────
 
 export interface AbilityDef {
   id: AbilityId;
+  hero: HeroId;
   attr: AttrId;
   threshold: number;
   name: string;
@@ -88,8 +85,12 @@ export interface AttrDef {
   perPoint: string;
   icon: string;
   color: string;
-  /** Пороги способностей: 3, 6, 10 */
-  thresholds: AbilityDef[];
+  /** Пассивный атрибут: даёт только характеристики, без способностей на порогах */
+  passive?: boolean;
+  /** Пояснение для пассивного атрибута в карточке уровня и правилах */
+  passiveHint?: string;
+  /** Пороги способностей: 3, 6, 10 (у пассивных атрибутов пусто) */
+  thresholds: number[];
 }
 
 export interface HeroDef {
@@ -126,6 +127,10 @@ export interface HeroDef {
   /** Шанс крита Искры */
   critChance?: number;
   startAttrs: Record<AttrId, number>;
+  /** Стихия героя: ею помечаются все атаки и большинство способностей */
+  element: ElementId;
+  elementName: string;
+  elementColor: string;
   colors: {
     primary: string;
     secondary: string;
@@ -156,9 +161,63 @@ export interface EnemyDef {
   cost: number;
   color: string;
   isBoss?: boolean;
+  isMiniboss?: boolean;
+  /** Стихия контактных атак и снарядов по умолчанию */
+  element: ElementId;
+  /** Сопротивления стихиям: -0.3 = уязвимость +30%, 0.8 = сопротивление 80% */
+  resist?: Partial<Record<ElementId, number>>;
 }
 
 // ── Производные характеристики игрока ───────────────────────────────────────
+
+export interface SplashSpec {
+  radius: number;
+  frac: number;
+}
+
+export interface DashBlastSpec {
+  radius: number;
+  damageMult: number;
+  element: ElementId;
+  slowFactor?: number;
+  slowDuration?: number;
+  stunDuration?: number;
+}
+
+export interface AuraSpec {
+  radius: number;
+  /** Базовый урон в секунду (до множителей) */
+  dps: number;
+  element: ElementId;
+  color: string;
+  slowFactor?: number;
+  slowDuration?: number;
+}
+
+export interface PeriodicStrikeSpec {
+  interval: number;
+  radius: number;
+  /** Базовый урон (до множителей) */
+  damage: number;
+  element: ElementId;
+  count: number;
+  color: string;
+  kind: 'stars' | 'mortar' | 'comet' | 'meteor';
+  slowFactor?: number;
+  slowDuration?: number;
+}
+
+export interface PeriodicNovaSpec {
+  interval: number;
+  radius: number;
+  damage: number;
+  element: ElementId;
+  color: string;
+  kind: 'fire' | 'frost' | 'storm' | 'howl' | 'blood_moon';
+  slowFactor?: number;
+  slowDuration?: number;
+  stunDuration?: number;
+}
 
 export interface DerivedStats {
   maxHp: number;
@@ -171,19 +230,46 @@ export interface DerivedStats {
   abilityMult: number;
   regen: number;
   damageTakenMult: number;
-  // Флаги способностей
-  heavyShot: boolean;
-  doubleShot: boolean;
-  shatter: boolean;
-  dashCharge: boolean;
-  bladestorm: boolean;
-  phantomStep: boolean;
-  secondWind: boolean;
-  thornArmor: boolean;
+  /** Сопротивление стихийному урону (0..0.8) */
+  elementResist: number;
+  /** Множители урона по стихиям (включая стихию героя и артефакты) */
+  elementMult: Record<ElementId, number>;
+  critChance: number;
+  critMult: number;
+  extraProjectiles: number;
+  pierce: number;
+  knockbackMult: number;
+  splash: SplashSpec | null;
+  meleeRangeMult: number;
+  meleeArcMult: number;
+  chainJumpsBonus: number;
+  chainStunAll: number;
+  slashWave: boolean;
+  dashCharges: number;
+  dashCooldownMult: number;
+  phantomDash: boolean;
+  dashBlast: DashBlastSpec | null;
+  bladeStormEvery: number;
+  bladeStormCount: number;
+  bladeStormFrac: number;
+  aura: AuraSpec | null;
+  periodicStrike: PeriodicStrikeSpec | null;
+  periodicNova: PeriodicNovaSpec | null;
+  bombRadiusMult: number;
+  bombDoubleBlast: boolean;
+  pickupHeal: number;
+  lifesteal: number;
+  slowPower: number;
   phoenix: boolean;
-  starMagnet: boolean;
-  starfall: boolean;
-  eclipse: boolean;
+  // Поля, подключаемые артефактами (ветка artifacts)
+  executeThreshold: number;
+  executeBonus: number;
+  contactThorns: number;
+  stormHorseshoe: boolean;
+  flameHeart: boolean;
+  frostBeads: boolean;
+  toxicTooth: boolean;
+  secondHeart: boolean;
 }
 
 // ── Сущности во время забега ─────────────────────────────────────────────────
@@ -219,6 +305,8 @@ export interface PlayerState {
   moving: boolean;
   slowUntil: number;
   slowFactor: number;
+  /** Оцепенение от паутины: до этого времени герой не может двигаться и делать рывок */
+  stunUntil: number;
   pickupFlash: number;
   castFlash: number;
 }
@@ -240,6 +328,16 @@ export interface BossState {
   loop: number;
   enragedShown: boolean;
   pending: 'burst' | 'charge' | 'summon' | 'spiral' | null;
+}
+
+/** Состояние ИИ минибосса (ветка minibosses). */
+export interface MiniBossState {
+  mode: 'intro' | 'idle' | 'windup' | 'cast' | 'dash' | 'blink' | 'slam' | 'recover';
+  timer: number;
+  attackIndex: number;
+  targetX: number;
+  targetY: number;
+  burstLeft: number;
 }
 
 export interface Enemy {
@@ -273,10 +371,25 @@ export interface Enemy {
   telegraph: number;
   seed: number;
   isBoss: boolean;
+  isMiniboss: boolean;
   boss?: BossState;
+  miniState?: MiniBossState;
   hpScale: number;
   /** Зафиксированное направление рывка (пёс, босс) */
   lockedAngle?: number;
+  /** Стихия и сопротивления врага */
+  element: ElementId;
+  resist: Partial<Record<ElementId, number>>;
+  /** Горение (огонь) */
+  burnUntil: number;
+  burnDps: number;
+  burnTick: number;
+  /** Отравление (яд) */
+  poisonUntil: number;
+  poisonDps: number;
+  poisonTick: number;
+  /** Шок (гроза): +12% получаемого урона */
+  shockUntil: number;
 }
 
 export interface LobData {
@@ -317,6 +430,8 @@ export interface Projectile {
   seed: number;
   lob?: LobData;
   source?: 'weapon' | 'bladestorm' | 'shatter' | 'phantom';
+  /** Стихия снаряда (по умолчанию — стихия героя для геройских, physical для вражеских) */
+  element: ElementId;
 }
 
 export interface Pickup {
@@ -344,6 +459,7 @@ export interface Hazard {
   damagePerSec: number;
   tickTimer: number;
   color: string;
+  element: ElementId;
 }
 
 export interface DelayedBlast {
@@ -359,6 +475,8 @@ export interface DelayedBlast {
   fromHero: boolean;
   slowFactor?: number;
   slowDuration?: number;
+  stunDuration?: number;
+  element?: ElementId;
 }
 
 export interface Particle {
