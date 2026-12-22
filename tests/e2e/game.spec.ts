@@ -828,6 +828,8 @@ test.describe('СУМРАК — ключевые сценарии', () => {
         piles: g.bonePiles.length,
         skeletonEnemies: g.aliveEnemies.filter((e) => e.kind === 'skeleton').length,
         xpPickups: g.pickups.filter((pk) => pk.value > 0).length,
+        xp: g.player.xp,
+        level: g.player.level,
         pileX: g.bonePiles[0]?.x,
         pileY: g.bonePiles[0]?.y,
       };
@@ -835,7 +837,10 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(pileSpawned.kills).toBe(0);
     expect(pileSpawned.piles).toBe(1);
     expect(pileSpawned.skeletonEnemies).toBe(0);
+    // Убийство скелета не даёт ни опыта, ни искр — только растаптывание костей
     expect(pileSpawned.xpPickups).toBe(0);
+    expect(pileSpawned.xp).toBe(0);
+    expect(pileSpawned.level).toBe(1);
     await expect(page.locator('.toast-layer')).toContainText('Кости не сдаются');
 
     // Растаптываем кучу: только теперь скелет побеждён и выпадает опыт
@@ -1067,5 +1072,53 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       return g.rerollsLeft;
     });
     expect(atFourMinutes).toBe(5);
+  });
+
+  test('получение урона не даёт глобальных фреймов неуязвимости: защищает только недавний источник, рывок — по-прежнему', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('iskra', 'story'));
+    await page.waitForTimeout(250);
+    const r = await page.evaluate(async () => {
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.player.attackTimer = 9999;
+      g.debugApplyBuild({ power: 1, agility: 1, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.player.invuln = 0;
+      g.player.hp = g.stats.maxHp;
+      g.player.barrierHp = 0;
+      g.player.damageSources = [];
+      const hp0 = g.player.hp;
+
+      const dealt1 = g.damagePlayer(10, 0, 0, 'physical', 'enemy:101');
+      const hp1 = g.player.hp;
+      // Тот же источник в пределах 0,5 с — урона нет
+      const dealt2 = g.damagePlayer(10, 0, 0, 'physical', 'enemy:101');
+      const hp2 = g.player.hp;
+      // Другой источник бьёт сразу, глобальных фреймов неуязвимости больше нет
+      const dealt3 = g.damagePlayer(10, 0, 0, 'physical', 'enemy:102');
+      const hp3 = g.player.hp;
+      // Рывок по-прежнему даёт глобальную неуязвимость
+      g.player.dashCharges = g.player.maxDashCharges;
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      const dashInvuln = g.player.invuln;
+      const dashDealt = g.damagePlayer(50, 0, 0, 'physical', 'enemy:103');
+      g.player.dashTime = 0;
+      g.player.invuln = 0;
+      // Спустя 0,5 с тот же источник снова может ранить
+      await new Promise((res) => setTimeout(res, 620));
+      g.enemies.length = 0;
+      g.player.invuln = 0;
+      const afterWaitDealt = g.damagePlayer(10, 0, 0, 'physical', 'enemy:101');
+      return { hp0, hp1, hp2, hp3, dealt1, dealt2, dealt3, dashInvuln, dashDealt, afterWaitDealt };
+    });
+    expect(r.dealt1).toBeGreaterThan(0);
+    expect(r.hp1).toBeLessThan(r.hp0);
+    expect(r.dealt2).toBe(0);
+    expect(r.hp2).toBe(r.hp1);
+    expect(r.dealt3).toBeGreaterThan(0);
+    expect(r.hp3).toBeLessThan(r.hp1);
+    expect(r.dashInvuln).toBeGreaterThan(0);
+    expect(r.dashDealt).toBe(0);
+    expect(r.afterWaitDealt).toBeGreaterThan(0);
   });
 });

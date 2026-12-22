@@ -398,6 +398,11 @@ export interface PlayerState {
   /** Временное ускорение от способностей Удачи */
   hasteUntil: number;
   hasteFactor: number;
+  /**
+   * Недавние источники урона: каждая уникальная сущность (враг, снаряд,
+   * взрыв, облако) не может ранить героя повторно в течение 0,5 с.
+   */
+  damageSources: Array<{ id: string; until: number }>;
 }
 
 export type BossMode = 'intro' | 'idle' | 'windup' | 'charge' | 'burst' | 'spiral' | 'summon' | 'recover';
