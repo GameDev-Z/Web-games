@@ -53,7 +53,9 @@ import type {
   HeroDef,
   HeroId,
   LevelUpPayload,
+  MiniBossKind,
   ModeId,
+  EnemyKind,
   Hazard,
   Pickup,
   PlayerState,
@@ -67,14 +69,18 @@ import { getEnemyDef, createEnemy, updateEnemyAI, handleEnemyDeath, BOSS_DEF, EN
 import { ARTIFACTS, artifactPotency, getArtifact, rollArtifact } from './artifacts';
 import { bossChargeTarget } from './bossAI';
 import {
+  MINIBOSS_ROTATION,
   STORY_WAVES,
   enemyScaling,
   endlessBossScaling,
   minibossScaling,
+  minibossOrderForSeed,
   getWaveDef,
   newKindsOnWave,
+  stepWaveSpawnBudget,
   storyTimeLeft,
 } from './modes';
+import type { WaveSpawnBudget } from './modes';
 
 interface Firefly {
   x: number;
@@ -179,6 +185,10 @@ export class Game {
   protected screenFlashAlpha = 0;
   protected dashCooldownBase = 2.2;
   protected spawnEnergy = 0;
+  /** Выбранный по весам вид, под который копится энергия спавна */
+  protected pendingSpawnKind: EnemyKind | null = null;
+  /** Порядок минибоссов в текущем забеге (зависит от сида) */
+  private minibossOrder: MiniBossKind[] = [...MINIBOSS_ROTATION];
   protected bossAddsTimer = 0;
   protected endlessBossTimer = ENDLESS_BOSS_INTERVAL;
   protected waveAnnouncementIndex = -1;
@@ -313,7 +323,9 @@ export class Game {
     const hero = getHero(options.heroId);
     const attrs = { ...hero.startAttrs };
     const stats = deriveStats(hero, attrs);
-    this.rng.reseed(options.seed ?? ((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0));
+    const seed = options.seed ?? ((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0);
+    this.rng.reseed(seed);
+    this.minibossOrder = minibossOrderForSeed(seed);
 
     this.hero = hero;
     this.mode = options.mode;
@@ -333,6 +345,7 @@ export class Game {
     this.miniboss = null;
     this.minibossCount = 0;
     this.nextMinibossTime = MINIBOSS_INTERVAL;
+    this.pendingSpawnKind = null;
     this.bossName = 'Пожиратель Сумрака';
     this.levelUpChoices = [];
     this.enemies = [];
@@ -2096,6 +2109,9 @@ export class Game {
     const wave = getWaveDef(this.mode, index);
     const fresh = newKindsOnWave(this.mode, index);
     const freshText = fresh.map((k) => ENEMY_DEFS[k].name).join(', ');
+    // Новый вид волны появляется первым (гарантированно знакомим игрока с новинкой)
+    if (fresh.length === 1) this.pendingSpawnKind = fresh[0];
+    else if (fresh.length === 0) this.pendingSpawnKind = null;
     if (this.mode === 'story') {
       this.waveStatus = { index, name: wave.name, subtitle: wave.subtitle, totalWaves: STORY_WAVE_COUNT };
       this.emit('banner', {
@@ -2163,7 +2179,7 @@ export class Game {
 
   /** Появление минибосса: каждые 4 минуты, тип чередуется, с него падает артефакт. */
   protected spawnMiniboss(): void {
-    const order = ['slime_king', 'bone_baron', 'frost_queen'] as const;
+    const order = this.minibossOrder.length > 0 ? this.minibossOrder : MINIBOSS_ROTATION;
     const kind = order[this.minibossCount % order.length];
     this.minibossCount++;
     const def = MINIBOSS_DEFS[kind];
@@ -2209,31 +2225,19 @@ export class Game {
 
   /** Тратит накопленную «энергию волны» на спавн врагов из пула. */
   protected spawnFromWave(wave: ReturnType<typeof getWaveDef>, dt: number, rateMult: number, waveIdx: number): void {
-    if (this.enemies.length >= wave.maxAlive) {
+    const capacity = wave.maxAlive - this.enemies.length;
+    if (capacity <= 0) {
       this.spawnEnergy = Math.min(this.spawnEnergy, 4);
       return;
     }
-    this.spawnEnergy = Math.min(30, this.spawnEnergy + wave.spawnRate * rateMult * dt);
-    let guard = 0;
-    while (guard++ < 12) {
-      if (this.enemies.length >= wave.maxAlive) break;
-      const affordable = wave.pool.filter((entry) => ENEMY_DEFS[entry.kind].cost <= this.spawnEnergy + 1e-6);
-      if (affordable.length === 0) break;
-      let total = 0;
-      for (const entry of affordable) total += entry.weight;
-      let roll = this.rng.next() * total;
-      let chosen = affordable[0];
-      for (const entry of affordable) {
-        roll -= entry.weight;
-        if (roll <= 0) {
-          chosen = entry;
-          break;
-        }
-      }
-      const def = ENEMY_DEFS[chosen.kind];
-      this.spawnEnergy -= def.cost;
-      const scaling = enemyScaling(this.mode, waveIdx);
-      const enemy = this.spawnEnemy(chosen.kind, { hpMult: scaling.hpMult, damageMult: scaling.damageMult });
+    const budget: WaveSpawnBudget = { energy: this.spawnEnergy, pending: this.pendingSpawnKind };
+    const kinds = stepWaveSpawnBudget(budget, wave, dt, rateMult, this.rng, Math.min(12, capacity));
+    this.spawnEnergy = budget.energy;
+    this.pendingSpawnKind = budget.pending;
+    if (kinds.length === 0) return;
+    const scaling = enemyScaling(this.mode, waveIdx);
+    for (const kind of kinds) {
+      const enemy = this.spawnEnemy(kind, { hpMult: scaling.hpMult, damageMult: scaling.damageMult });
       enemy.speed *= scaling.speedMult;
     }
   }
