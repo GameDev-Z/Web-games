@@ -1,9 +1,10 @@
 import { HERO_LIST, HEROES } from '../game/heroes';
 import { ATTR_DEFS, ATTR_LIST, describeNextThreshold } from '../game/upgrades';
 import { HERO_ABILITY_MAP, getHeroAbilities } from '../game/heroAbilities';
+import { ARTIFACT_LIST, getArtifact } from '../game/artifacts';
 import { BOSS_DEF, ENEMY_DEF_LIST } from '../game/enemies';
 import { ELEMENTS, ELEMENT_IDS, STORY_WAVE_COUNT } from '../game/constants';
-import type { AbilityId, AttrId, EnemyDef, HeroDef, HeroId, ModeId, RunStats } from '../game/types';
+import type { AbilityId, ArtifactId, AttrId, EnemyDef, HeroDef, HeroId, ModeId, RunStats } from '../game/types';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Иконки (inline SVG, наследуют цвет текста)
@@ -126,7 +127,7 @@ export function menuTemplate(p: MenuParams): string {
         <div class="eyebrow"><span class="eyebrow-dot"></span> Мультяшный рогалик-выживание</div>
         <h1 class="game-logo" aria-label="Сумрак"><span class="logo-sun"></span><span class="logo-line">СУМ</span><span class="logo-line logo-line--accent">РАК</span></h1>
         <p class="game-tagline">Рассвет не наступит сам.</p>
-        <p class="menu-desc">Пять отважных героев, пятнадцать тварей из ночного леса и один очень голодный Пожиратель Сумрака. Семь атрибутов, четыре стихии и уникальные способности каждого героя — держись до рассвета!</p>
+        <p class="menu-desc">Пять отважных героев, пятнадцать тварей из ночного леса и один очень голодный Пожиратель Сумрака. Семь атрибутов, четыре стихии, 20 артефактов и уникальные способности каждого героя — держись до рассвета!</p>
         <div class="menu-actions">
           <button class="btn btn--primary btn--mode" data-action="select-mode" data-mode="story">
             <span class="btn-ic btn-ic--round">${icon('play')}</span>
@@ -418,6 +419,7 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
             <li><strong>Собирай искры опыта</strong> из поверженных врагов — они летят к тебе сами, если подойти ближе.</li>
             <li><strong>Повышай уровень</strong> и выбирай одно из трёх очков среди семи атрибутов: Силы, Ловкости, Живучести, Магии, Стихии, Стойкости или Удачи.</li>
             <li><strong>Открывай способности героя</strong> на 3, 6 и 10 очках Силы, Ловкости, Живучести и Магии — у каждого героя свои 12 способностей. Стихия, Стойкость и Удача дают только пассивные бонусы.</li>
+            <li><strong>Собирай артефакты:</strong> каждые 10 уровней (10, 20, 30, 40) герой получает один из 20 уникальных артефактов. Повторные не выпадают.</li>
             <li><strong>Следи за стихиями:</strong> у врагов есть слабости и сопротивления. Огонь поджигает, лёд замедляет, гроза шокирует, яд отравляет.</li>
             <li><strong>Сюжет:</strong> 12 волн за 5 минут, затем бой с Пожирателем Сумрака. Победа завершает забег рассветом.</li>
             <li><strong>Бесконечный режим:</strong> волны растут без предела, а босс возвращается каждые 5 волн и становится сильнее.</li>
@@ -473,6 +475,16 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
             </div>
           </details>`;
         }).join('')}
+      </div>
+      <h3 class="howto-subtitle">20 артефактов</h3>
+      <p class="howto-lead-small">Каждые 10 уровней герой получает случайный артефакт. Повторные не выпадают; когда собраны все 20, награда превращается в +25 HP и +250 очков. Сила артефактов растёт от Удачи, а «Счастливая монетка» усиливает все остальные.</p>
+      <div class="artifact-gallery">
+        ${ARTIFACT_LIST.map(
+          (a) => `<article class="artifact-card" style="--art-color:${a.color}">
+            <span class="artifact-ic">${a.icon}</span>
+            <div><strong>${a.name}</strong><p>${a.description}</p></div>
+          </article>`,
+        ).join('')}
       </div>
       <div class="howto-footer">
         <div class="howto-footer-tip">${icon('heart')} Не переживай, если не вышло с первого раза: каждый забег делает тебя чуть опытнее.</div>
@@ -604,6 +616,16 @@ function abilityIcons(ids: AbilityId[]): string {
     .join('');
 }
 
+function artifactIcons(ids: ArtifactId[]): string {
+  if (ids.length === 0) return `<span class="result-no-abilities">Артефактов пока нет — загляни к минибоссам и качай уровни!</span>`;
+  return ids
+    .map((id) => {
+      const art = getArtifact(id);
+      return `<span class="result-artifact" style="--art-color:${art.color}" title="${art.name}: ${art.description}"><i>${art.icon}</i><span>${art.name}</span></span>`;
+    })
+    .join('');
+}
+
 function statCards(stats: RunStats, primaryLabel: string): string {
   const bossCard =
     stats.mode === 'endless'
@@ -639,6 +661,10 @@ export function resultTemplate(p: ResultParams): string {
             <span class="result-sub">Открытые способности</span>
             <div class="result-abilities">${abilityIcons(stats.abilities)}</div>
           </div>
+          <div class="result-abilities-wrap">
+            <span class="result-sub">Артефакты (${stats.artifacts?.length ?? 0}/20)</span>
+            <div class="result-artifacts">${artifactIcons(stats.artifacts ?? [])}</div>
+          </div>
           <div class="result-actions">
             <button class="btn btn--primary" data-action="play-again">${icon('refresh')} <span>Сыграть ещё раз</span></button>
             <button class="btn btn--soft" data-action="change-hero">${icon('star')} <span>Сменить героя</span></button>
@@ -667,6 +693,10 @@ export function resultTemplate(p: ResultParams): string {
         <div class="result-abilities-wrap">
           <span class="result-sub">Открытые способности</span>
           <div class="result-abilities">${abilityIcons(stats.abilities)}</div>
+        </div>
+        <div class="result-abilities-wrap">
+          <span class="result-sub">Артефакты (${stats.artifacts?.length ?? 0}/20)</span>
+          <div class="result-artifacts">${artifactIcons(stats.artifacts ?? [])}</div>
         </div>
         <div class="result-actions">
           <button class="btn btn--primary" data-action="play-again">${icon('refresh')} <span>Попробовать снова</span></button>

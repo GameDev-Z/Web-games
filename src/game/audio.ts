@@ -522,6 +522,13 @@ export class AudioEngine {
         this.tone(1175, t + 0.18, 0.28, 'triangle', 0.08, out);
         this.noise(t + 0.18, 0.25, 0.03, 6000, 'highpass', out);
         break;
+      case 'artifact':
+        this.tone(784, t, 0.16, 'triangle', 0.06, out);
+        this.tone(988, t + 0.08, 0.16, 'triangle', 0.065, out);
+        this.tone(1319, t + 0.16, 0.18, 'triangle', 0.07, out);
+        this.tone(1568, t + 0.26, 0.34, 'sine', 0.06, out);
+        this.noise(t + 0.16, 0.3, 0.025, 7000, 'highpass', out);
+        break;
       case 'meteor':
         if (this.throttled('meteor', 200)) return;
         this.noise(t, 0.45, 0.04, 900, 'bandpass', out);

@@ -394,6 +394,12 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     await expect(page.locator('.hero-abilities-card').nth(3)).toContainText('Лунный вой');
     await expect(page.locator('.hero-abilities-card').nth(3)).not.toContainText('Метеор');
     await expect(page.locator('.hero-abilities-card').nth(4)).toContainText('Метеор');
+    // Галерея артефактов: ровно 20 уникальных карточек
+    await expect(page.locator('.artifact-gallery .artifact-card')).toHaveCount(20);
+    const artifactNames = await page.locator('.artifact-gallery .artifact-card strong').allTextContents();
+    expect(artifactNames).toHaveLength(20);
+    expect(new Set(artifactNames).size).toBe(20);
+    await expect(page.locator('.screen--howto')).toContainText('20 артефактов');
     await expect(page.locator('.screen--howto')).toContainText('Пробел');
     await expect(page.locator('.screen--howto')).toContainText('Бесконечный режим');
     await page.locator('.screen--howto .page-topbar [data-action="back"]').click();
@@ -456,5 +462,87 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(new Set(results.map((r) => r.element))).toEqual(new Set(['fire', 'frost', 'storm', 'poison']));
     // Все герои нанесли урон, при этом атаки разные по типу
     expect(results.map((r) => r.attackType).sort()).toEqual(['bolt', 'bomb', 'chain', 'shard', 'slash']);
+  });
+
+  test('артефакты: награда за 10-й уровень, подбор с земли и «Второе сердце»', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('iskra', 'story'));
+    await page.waitForTimeout(250);
+
+    // Автоматически берём первые карточки, пока не достигнем 10-го уровня
+    const milestone = await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 9999;
+      let guard = 0;
+      while (g.player.level < 10 && guard++ < 120) {
+        g.debugGainXp(g.player.xpToNext + 1);
+        while (g.state === 'levelup') g.chooseAttribute(g.levelUpChoices[0]);
+      }
+      return {
+        level: g.player.level,
+        artifacts: [...g.player.artifacts],
+        state: g.state,
+        choicesCount: g.levelUpChoices.length,
+      };
+    });
+    expect(milestone.level).toBeGreaterThanOrEqual(10);
+    expect(milestone.artifacts).toHaveLength(1);
+    expect(milestone.state).toBe('running');
+    await expect(page.locator('.toast--artifact')).toContainText('Артефакт · награда за уровень');
+    await expect(page.locator('.toast--artifact')).toContainText('1/20');
+    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 1/20');
+    const firstArtifact = milestone.artifacts[0];
+
+    // Артефакт, выпавший с минибосса, лежит на земле и подбирается
+    const pickup = await page.evaluate(async () => {
+      const g = window.__game;
+      g.player.invuln = 9999;
+      g.spawnArtifactPickup(g.player.x + 54, g.player.y + 16);
+      const dropped = g.pickups.filter((p) => p.artifactId).map((p) => p.artifactId);
+      await new Promise((r) => setTimeout(r, 850));
+      return { dropped, artifacts: [...g.player.artifacts] };
+    });
+    expect(pickup.dropped).toHaveLength(1);
+    expect(pickup.artifacts).toHaveLength(2);
+    expect(pickup.artifacts).toContain(pickup.dropped[0]);
+    expect(pickup.artifacts[0]).toBe(firstArtifact);
+    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 2/20');
+
+    // «Второе сердце» спасает от смертельного удара
+    const revived = await page.evaluate(() => {
+      const g = window.__game;
+      g.grantArtifact('second_heart', 'level');
+      g.player.invuln = 0;
+      g.player.stunUntil = 0;
+      const before = g.player.hp;
+      g.damagePlayer(999999, 0, 0);
+      return {
+        state: g.state,
+        hp: Math.round(g.player.hp),
+        maxHp: g.stats.maxHp,
+        used: g.player.secondHeartUsed,
+        artifacts: [...g.player.artifacts],
+        hadSecondHeart: g.stats.secondHeart,
+        before: Math.round(before),
+      };
+    });
+    expect(revived.hadSecondHeart).toBe(true);
+    expect(revived.used).toBe(true);
+    expect(revived.state).toBe('running');
+    expect(revived.hp).toBeGreaterThan(0);
+    expect(revived.hp).toBeCloseTo(Math.round(revived.maxHp * 0.5), -1);
+
+    // Экран итогов показывает собранные артефакты
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 0;
+      g.player.secondHeartUsed = true;
+      g.player.phoenixUsed = true;
+      g.damagePlayer(999999, 0, 0);
+    });
+    await expect(page.locator('.screen--defeat')).toBeVisible();
+    await expect(page.locator('.screen--defeat')).toContainText('Артефакты (');
+    expect(await page.locator('.result-artifacts .result-artifact').count()).toBeGreaterThanOrEqual(3);
+    const result = await page.evaluate(() => ({ artifacts: window.__app.lastResult?.artifacts ?? [] }));
+    expect(result.artifacts).toContain('second_heart');
   });
 });

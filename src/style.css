@@ -1165,6 +1165,31 @@ kbd {
 .ha-item strong { display: block; margin-bottom: 1px; font-size: 12.8px; font-weight: 900; color: var(--cream); line-height: 1.25; }
 .ha-item p { margin: 0; font-size: 11.8px; line-height: 1.4; font-weight: 600; color: rgba(255, 244, 214, 0.66); }
 
+/* ── Артефакты ───────────────────────────────────────────────────────────── */
+
+.hud-artifacts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 24px; padding-top: 5px; border-top: 1px dashed rgba(255, 244, 214, 0.12); }
+.hud-artifacts-empty { font-size: 9.8px; font-weight: 700; color: rgba(255, 244, 214, 0.42); }
+.hud-artifacts-label { margin-right: 2px; font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.05em; color: rgba(255, 244, 214, 0.48); white-space: nowrap; }
+.hud-artifacts-list { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.hud-artifact { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; border: 1.5px solid var(--art-color); background: rgba(8, 8, 26, 0.62); font-size: 12px; line-height: 1; }
+.hud-artifact i { font-style: normal; line-height: 1; }
+
+.toast--artifact { border-color: var(--art-color, #ffd15c); background: linear-gradient(90deg, rgba(38, 30, 22, 0.97), rgba(28, 24, 58, 0.97)); box-shadow: 0 5px 0 rgba(7, 8, 26, 0.65), 0 0 28px rgba(255, 209, 92, 0.24); }
+.toast--artifact .toast-ic--artifact { background: var(--art-color, #ffd15c); color: var(--ink); border: 2px solid var(--ink); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35); font-size: 18px; }
+.toast--artifact .toast-body em { color: var(--art-color, #ffd15c); }
+.toast--artifact .toast-body strong { font-family: var(--font-display); font-weight: 400; font-size: 17px; letter-spacing: 0.03em; color: #fff6df; }
+.toast--artifact .toast-body span { color: rgba(255, 244, 214, 0.82); }
+
+.artifact-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 9px; }
+.artifact-card { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 15px; border: 2px solid rgba(255, 244, 214, 0.1); border-left: 4px solid var(--art-color); background: rgba(23, 23, 58, 0.8); box-shadow: 0 4px 0 rgba(7, 8, 26, 0.45); }
+.artifact-ic { flex: 0 0 38px; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; border: 2px solid var(--art-color); background: rgba(8, 8, 26, 0.55); font-size: 20px; line-height: 1; }
+.artifact-card strong { display: block; margin-bottom: 2px; font-size: 13.5px; font-weight: 900; color: var(--art-color); line-height: 1.25; }
+.artifact-card p { margin: 0; font-size: 12px; line-height: 1.42; font-weight: 600; color: rgba(255, 244, 214, 0.72); }
+
+.result-artifacts { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.result-artifact { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 3px; border-radius: 999px; border: 1.5px solid var(--art-color); background: rgba(9, 9, 30, 0.5); color: rgba(255, 244, 214, 0.86); font-size: 10.5px; font-weight: 800; line-height: 1.2; }
+.result-artifact i { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--art-color); color: var(--ink); font-style: normal; font-size: 11px; }
+
 @media (max-width: 1240px) {
   .hud-ability b { display: none; }
   .hud-ability { padding: 2px; border-radius: 7px; }

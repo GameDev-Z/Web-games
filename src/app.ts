@@ -4,7 +4,7 @@ import { Input } from './game/input';
 import { HEROES, HERO_LIST } from './game/heroes';
 import { ATTR_DEFS, getUnlockedAbilityIds } from './game/upgrades';
 import { STORAGE_KEYS, HERO_IDS, STORY_WAVE_COUNT } from './game/constants';
-import type { AbilityDef, AnyEnemyKind, AttrId, HeroId, ModeId, RunStats } from './game/types';
+import type { AbilityDef, AnyEnemyKind, ArtifactDef, AttrId, HeroId, ModeId, RunStats } from './game/types';
 import { drawHeroPortrait } from './game/render/heroArt';
 import { drawEnemyPortrait } from './game/render/enemyArt';
 import { HudController } from './ui/hud';
@@ -160,6 +160,9 @@ export class App {
     this.game.on('bossDefeated', () => {
       if (this.game.mode === 'endless') this.audio.playMusic('battle');
       else this.audio.stopMusic();
+    });
+    this.game.on('artifact', (p) => {
+      if (this.screen === 'game') this.showArtifactToast(p.artifact, p.source, p.count);
     });
     this.game.on('victory', (stats) => this.onResult(stats));
     this.game.on('defeat', (stats) => this.onResult(stats));
@@ -542,6 +545,20 @@ export class App {
     el.style.setProperty('--attr-color', attr.color);
     el.innerHTML = `<span class="toast-ic toast-ic--ability">${ability.icon}</span><div class="toast-body"><em>Новая способность · ${attr.name} ${ability.threshold}</em><strong>${ability.name}</strong><span>${ability.description}</span></div>`;
     this.pushToast(el, 4200);
+  }
+
+  private showArtifactToast(artifact: ArtifactDef | null, source: string, count: number): void {
+    const el = document.createElement('div');
+    el.className = 'toast toast--artifact';
+    if (!artifact) {
+      el.innerHTML = `<span class="toast-ic toast-ic--artifact">✦</span><div class="toast-body"><em>Коллекция ${count}/20 · все артефакты собраны</em><strong>+25 HP и +250 очков</strong><span>Дальнейшие награды превращаются в бонус к здоровью и счёту.</span></div>`;
+      this.pushToast(el, 4600);
+      return;
+    }
+    el.style.setProperty('--art-color', artifact.color);
+    const kicker = source === 'miniboss' ? 'Артефакт · добыча с минибосса' : 'Артефакт · награда за уровень';
+    el.innerHTML = `<span class="toast-ic toast-ic--artifact">${artifact.icon}</span><div class="toast-body"><em>${kicker} · ${count}/20</em><strong>${artifact.name}</strong><span>${artifact.description}</span></div>`;
+    this.pushToast(el, 5200);
   }
 
   private pushToast(el: HTMLElement, duration: number): void {
