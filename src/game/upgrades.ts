@@ -194,7 +194,8 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
     xpMult: 1 + 0.02 * (ar - 1),
     abilityMult: 1 + 0.05 * (ar - 1),
     regen: 0.1 + 0.12 * (v - 1),
-    damageTakenMult: (hero.id === 'bum' ? 0.82 : 1) * (1 - 0.01 * (res - 1)),
+    // После отмены глобальных фреймов неуязвимости у всех героев есть базовая броня 15%
+    damageTakenMult: (hero.id === 'bum' ? 0.82 : 0.85) * (1 - 0.01 * (res - 1)),
     elementResist: 0.022 * (res - 1),
     elementMult,
     weaponInfusions: [],

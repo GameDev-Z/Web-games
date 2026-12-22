@@ -1174,7 +1174,9 @@ export class Game {
       vx: opts.vx,
       vy: opts.vy,
       radius: opts.radius ?? 8,
-      damage: opts.damage,
+      // После отмены глобальных фреймов неуязвимости урон вражеских снарядов смягчён на 50%
+      // (залпы уникальных снарядов всё ещё опасны, но не убивают за секунду)
+      damage: opts.damage * 0.5,
       life: opts.life ?? 5,
       maxLife: opts.life ?? 5,
       color: opts.color,
@@ -3055,7 +3057,9 @@ export class Game {
         const d = Math.hypot(enemy.x - p.x, enemy.y - p.y);
         if (d < enemy.radius + p.radius - 4 && enemy.attackCd <= 0) {
           const isBossCharge = enemy.isBoss && enemy.boss?.mode === 'charge';
-          const dmg = enemy.damage * (isBossCharge ? 1.35 : 1);
+          // После отмены глобальных фреймов неуязвимости контактный урон толпы смягчён:
+          // окружение всё ещё опасно, но один залёт в толпу не убивает мгновенно
+          const dmg = enemy.damage * (isBossCharge ? 1.35 : 1) * 0.65;
           const dealt = this.damagePlayer(dmg, enemy.x, enemy.y, enemy.element, `enemy:${enemy.id}`);
           if (dealt > 0) {
             enemy.attackCd = enemy.isBoss ? 0.8 : enemy.isMiniboss ? 0.9 : 0.85;
