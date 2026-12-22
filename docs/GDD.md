@@ -367,8 +367,20 @@ src/
 tests/
   unit/                  65 unit-тестов
   e2e/game.spec.ts       12 e2e-сценариев
-docs/                    GDD, pitch deck, скриншоты
+scripts/
+  build-standalone.mjs   сборка release/sumrak.html (инлайн JS/CSS/шрифтов) и Node SEA exe
+  publish-release.mjs    публикация GitHub Release через API
+tools/
+  standalone-app.cjs     локальный HTTP-сервер внутри SEA-бинаря
+docs/                    GDD, pitch deck (MD/HTML/PDF), RELEASING.md, скриншоты
 ```
+
+### Сборка и распространение
+
+- `npm run build` → статический `dist/` для любого веб-хостинга.
+- `npm run build:standalone` → `release/sumrak.html` (одна самодостаточная страница, работает офлайн в любой ОС) и `release/sumrak-windows-x64.exe` (портативный Node SEA бинарь с локальным сервером и автозапуском браузера) + `SHA256SUMS.txt`.
+- GitHub Releases: workflow `.github/workflows/release.yml` собирает и публикует ассеты по тегу `v*`; локальный скрипт `npm run release:publish -- v1.0.0` делает то же с токеном `GITHUB_TOKEN`. Подробности — в `docs/RELEASING.md`.
+- Exe не подписан (SmartScreen может предупредить); `sumrak.html` — кросс-платформенная альтернатива без предупреждений.
 
 ### Игровой цикл и состояния
 

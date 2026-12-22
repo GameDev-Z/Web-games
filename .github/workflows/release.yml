@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Тег релиза (например, v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build standalone artifacts
+        run: npm run build:standalone
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          sed "s/{{TAG}}/$TAG/g" docs/RELEASE_NOTES.md > release-notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "СУМРАК $TAG" --notes-file release-notes.md
+            gh release upload "$TAG" release/sumrak.html release/sumrak-windows-x64.exe release/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" release/sumrak.html release/sumrak-windows-x64.exe release/SHA256SUMS.txt \
+              --target "$GITHUB_SHA" \
+              --title "СУМРАК $TAG" \
+              --notes-file release-notes.md \
+              --latest
+          fi

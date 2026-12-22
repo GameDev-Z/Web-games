@@ -6,6 +6,14 @@
 
 ![Главное меню](docs/screenshots/menu.png)
 
+## Что нового в шестой версии
+
+1. **Автономные сборки одной командой:** `npm run build:standalone` собирает в `release/`:
+   - `sumrak.html` — одна самодостаточная HTML-страница (~0.7 МБ) со встроенными JS, CSS и шрифтами; открывается двойным кликом в любом современном браузере на Windows/macOS/Linux, работает офлайн;
+   - `sumrak-windows-x64.exe` — портативный бинарь Windows x64 (~89 МБ) на Node.js SEA: внутри локальный сервер и все ассеты, при запуске сам открывает браузер с игрой (нужен только Windows, ничего доустанавливать не надо);
+   - `SHA256SUMS.txt` — контрольные суммы.
+2. **GitHub Release:** готовый релиз `v1.0.0` опубликован в [Releases](https://github.com/GameDev-Z/Web-games/releases) — скачайте `sumrak.html` или `sumrak-windows-x64.exe` и играйте сразу. Для будущих релизов добавлен workflow `.github/workflows/release.yml` (сборка и публикация по тегу `v*`) и локальный скрипт `npm run release:publish -- v1.0.0`. Подробности — в [`docs/RELEASING.md`](docs/RELEASING.md).
+
 ## Что нового в пятой версии
 
 1. **Возвращены старые значения урона врагов** — убраны временные послабления, введённые после отмены глобальных фреймов неуязвимости: базовая броня 15% у не-Бума и множители контактного (0,65) и снарядного (0,5) урона. Урон снова равен исходным значениям (у Бума остаётся его пассивка −18%). Сама новая политика фреймов сохранена: урон не даёт глобальной неуязвимости, а повторный урон от одного источника блокируется на 0,5 с; рывок по-прежнему даёт полноценные фреймы.
@@ -77,6 +85,30 @@ npm run build      # tsc --noEmit + vite build → dist/
 npm run preview    # http://127.0.0.1:4173
 ```
 
+### Готовые сборки и релизы
+
+Скачать и сразу играть: [GitHub Releases → СУМРАК v1.0.0](https://github.com/GameDev-Z/Web-games/releases/latest).
+
+- **`sumrak.html`** — скачайте и откройте двойным кликом в браузере (Windows, macOS, Linux; офлайн, без установки).
+- **`sumrak-windows-x64.exe`** — запустите на Windows 10/11 x64: откроется локальный сервер и браузер с игрой. Не закрывайте окно консоли, пока играете (`Ctrl+C` или закрытие окна — выход). Exe не подписан, поэтому SmartScreen может предупредить о неизвестном издателе — это ожидаемо; альтернатива без предупреждений — `sumrak.html`.
+
+Собрать бинарь и HTML самому (нужен Node.js 24 для SEA):
+
+```bash
+npm run build:standalone   # → release/sumrak.html, release/sumrak-windows-x64.exe, release/SHA256SUMS.txt
+```
+
+Опубликовать релиз на GitHub:
+
+```bash
+# автоматически: запушить тег v1.0.0 — сработает .github/workflows/release.yml
+# или вручную с токеном contents: write:
+$env:GITHUB_TOKEN = "..."   # PowerShell
+npm run release:publish -- v1.0.0
+```
+
+Подробная инструкция, переменные `SUMRAK_PORT` / `SUMRAK_NO_OPEN` и особенности SEA — в [`docs/RELEASING.md`](docs/RELEASING.md).
+
 ### Тесты
 
 ```bash
@@ -86,7 +118,7 @@ npm run test:all    # всё сразу
 npm run typecheck
 ```
 
-E2E-конфиг использует установленный Microsoft Edge (`channel: 'msedge'`), сам собирает проект и поднимает `vite preview` на порту 4173.
+E2E-конфиг использует установленный Microsoft Edge (`channel: 'msedge'`), сам собирает проект и поднимает `vite preview` на порту 4173. Standalone-сборки (`sumrak.html` и exe) дополнительно проверены smoke-тестом в headless Edge: меню, шрифты, старт забега и отсутствие ошибок консоли.
 
 ## Управление
 
@@ -280,11 +312,25 @@ src/
 tests/
   unit/                    65 unit-тестов (Vitest)
   e2e/game.spec.ts         12 e2e-сценариев (Playwright)
-docs/screenshots/          актуальные скриншоты
+scripts/
+  build-standalone.mjs     сборка release/: sumrak.html (инлайн всего) + Node SEA exe + SHA256SUMS
+  publish-release.mjs      публикация/обновление GitHub Release через API
+tools/
+  standalone-app.cjs       встроенный HTTP-сервер для SEA-бинаря (раздача ассетов из blob, автозапуск браузера)
+.github/workflows/
+  release.yml              CI-релиз по тегу v*: тесты → build:standalone → gh release create/upload
+docs/
+  GDD.md                   Game Design Document
+  PITCH_DECK.md            pitch deck (14 слайдов, заметки спикеру)
+  pitch-deck.html          HTML-презентация 1280×720 с навигацией и печатью в PDF
+  PITCH_DECK.pdf           PDF-версия pitch deck
+  RELEASE_NOTES.md         описание релиза (шаблон с {{TAG}})
+  RELEASING.md             инструкция по сборке бинаря и публикации релизов
+  screenshots/             актуальные скриншоты
 AI_REPORT.md               журнал решений, проблем и пожеланий всех итераций
 ```
 
-Технологии: **TypeScript 5.9, Vite 8, Canvas 2D, CSS, Web Audio API, Vitest 5, Playwright 1.66**. Шрифты `Russo One` и `Nunito` (кириллица) подключены локально через `@fontsource`.
+Технологии: **TypeScript 5.9, Vite 8, Canvas 2D, CSS, Web Audio API, Vitest 5, Playwright 1.66, Node.js SEA + postject** (автономный exe). Шрифты `Russo One` и `Nunito` (кириллица) подключены локально через `@fontsource`.
 
 ## Git-процесс
 
@@ -315,6 +361,9 @@ AI_REPORT.md               журнал решений, проблем и пож
 | `fix/damage-immunity` | отмена глобальных фреймов неуязвимости при уроне, список источников за 0,5 с, рывок без изменений |
 | `feature/element-vfx` | анимации горения, отравления, замедления и шока на врагах |
 | `feature/qa-docs-4` | балансировка после отмены фреймов, документация, отчёт и скриншоты |
+| `fix/restore-damage` | возврат старых значений урона врагов (убраны базовая броня 15% и множители 0,65/0,5), пер-источниковые фреймы сохранены |
+| `docs/pitch-deck-gdd` | pitch deck (MD/HTML/PDF), GDD, README и AI_REPORT пятой итерации |
+| `feature/standalone-release` | сборка автономного exe (Node SEA) и одного HTML, скрипты сборки/публикации, GitHub Actions workflow и релиз v1.0.0 |
 
 ## Проверка баланса
 
@@ -343,6 +392,8 @@ AI_REPORT.md               журнал решений, проблем и пож
 - Полный список 105 способностей показан в правилах в свернутых карточках героев; на HUD способности отображаются иконками с подсказками.
 - Таймеры поддерживающих импульсов (щиты, подарки, ускорение) не выводятся отдельными полосками в HUD — их работу видно по кольцам, всплывающим подписям и щиту вокруг героя.
 - Рероллы сейчас применяются только к карточкам артефактов; карточки повышения уровня перевыбрать нельзя.
+- Standalone-exe не подписан сертификатом (после внедрения SEA-blob подпись Node.js недействительна), поэтому Windows SmartScreen может показать предупреждение «Неизвестный издатель»; для игры без предупреждений используйте `sumrak.html`. Бинарь собирается под текущую ОС/архитектуру; в CI собирается Windows x64 exe, для Linux/macOS нужно запустить `npm run build:standalone` на соответствующей машине.
+- В `sumrak.html` и exe рекорды/настройки хранятся в `localStorage` браузера: у exe порт по умолчанию фиксированный (`48731`), чтобы рекорды сохранялись между запусками; если порт занят и выбирается другой, `localStorage` будет отдельным для нового порта.
 
 ## Лицензия и благодарности
 
