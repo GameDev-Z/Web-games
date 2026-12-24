@@ -18,6 +18,7 @@ import {
   icon,
   levelUpTemplate,
   menuTemplate,
+  pauseArtifactsTemplate,
   pauseTemplate,
   resultTemplate,
   soundButtons,
@@ -74,6 +75,7 @@ export class App {
   lastNewRecord = false;
 
   private hud: HudController | null = null;
+  private pauseView: 'main' | 'artifacts' = 'main';
   private artifactPicking = false;
   private artifactRerolling = false;
   private returnScreen: 'menu' | 'hero-select' = 'menu';
@@ -226,7 +228,14 @@ export class App {
       if (e.code === 'Escape' || e.code === 'KeyP') {
         e.preventDefault();
         if (st === 'running') this.pauseGame();
-        else if (st === 'paused') this.resumeGame();
+        else if (st === 'paused') {
+          if (this.pauseView === 'artifacts') {
+            this.pauseView = 'main';
+            this.renderPauseModal();
+          } else {
+            this.resumeGame();
+          }
+        }
       }
       return;
     }
@@ -317,6 +326,22 @@ export class App {
         }
         case 'resume': {
           this.resumeGame();
+          break;
+        }
+        case 'pause-artifacts': {
+          if (this.hud && this.game.state === 'paused') {
+            this.audio.play('uiClick');
+            this.pauseView = 'artifacts';
+            this.hud.modalRoot.innerHTML = pauseArtifactsTemplate([...this.game.player.artifacts]);
+          }
+          break;
+        }
+        case 'pause-back': {
+          if (this.hud && this.game.state === 'paused') {
+            this.audio.play('uiBack');
+            this.pauseView = 'main';
+            this.renderPauseModal();
+          }
           break;
         }
         case 'restart': {
@@ -575,8 +600,14 @@ export class App {
     this.audio.play('uiClick');
     this.game.pause();
     this.audio.setDucked(true);
+    this.pauseView = 'main';
+    this.renderPauseModal();
+  }
+
+  private renderPauseModal(): void {
+    if (this.screen !== 'game' || !this.hud) return;
     const g = this.game;
-    const hero = HEROES[this.selectedHero];
+    const hero = g.hero ?? HEROES[this.selectedHero];
     const waveLabel =
       g.mode === 'story'
         ? g.boss || g.waveIndex >= STORY_WAVE_COUNT
@@ -593,6 +624,7 @@ export class App {
       waveLabel,
       musicEnabled: this.musicEnabled,
       soundEnabled: this.soundEnabled,
+      artifacts: [...g.player.artifacts],
     });
   }
 
@@ -600,6 +632,7 @@ export class App {
     if (this.screen !== 'game' || !this.hud) return;
     if (this.game.state !== 'paused') return;
     this.audio.play('uiClick');
+    this.pauseView = 'main';
     this.hud.modalRoot.innerHTML = '';
     this.audio.setDucked(false);
     this.game.resume();

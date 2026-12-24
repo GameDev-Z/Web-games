@@ -1425,4 +1425,50 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(after.mobs.find((m) => m.kind === 'slime')?.hp).toBe(777);
     expect(after.mobs.find((m) => m.kind === 'bat')?.hp).toBe(888);
   });
+
+  test('пауза: кнопка «Мои артефакты» показывает все собранные артефакты и их описание', async ({ page }) => {
+    await page.evaluate(() => {
+      window.__app.startRun('iskra', 'story');
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.player.invuln = 9999;
+      g.grantArtifact('ember');
+      g.grantArtifact('frost_beads');
+      g.enemies.length = 0;
+      g.pickups = [];
+    });
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.pause-modal')).toBeVisible();
+    const pauseBtn = page.locator('[data-action="pause-artifacts"]');
+    await expect(pauseBtn).toBeVisible();
+    await expect(pauseBtn).toContainText('2/20');
+    await pauseBtn.click();
+
+    await expect(page.locator('.pause-modal--artifacts')).toBeVisible();
+    const cards = page.locator('.pause-artifact-card');
+    await expect(cards).toHaveCount(2);
+    const gallery = page.locator('.pause-artifact-gallery');
+    await expect(gallery).toContainText('Уголёк Искры');
+    await expect(gallery).toContainText('+30% к урону огнём');
+    await expect(gallery).toContainText('Ледяные чётки');
+    await expect(gallery).toContainText('морозная волна');
+    // Игра остаётся на паузе, пока игрок изучает коллекцию
+    expect(await page.evaluate(() => window.__game.state)).toBe('paused');
+
+    // Esc из коллекции возвращает к меню паузы, а не снимает игру с паузы
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.pause-modal')).toBeVisible();
+    await expect(page.locator('.pause-modal--artifacts')).toHaveCount(0);
+    expect(await page.evaluate(() => window.__game.state)).toBe('paused');
+
+    // Кнопка «Назад к паузе» также работает
+    await pauseBtn.click();
+    await expect(page.locator('.pause-modal--artifacts')).toBeVisible();
+    await page.locator('[data-action="pause-back"]').click();
+    await expect(page.locator('.pause-modal')).toBeVisible();
+    await page.locator('[data-action="resume"]').click();
+    await expect(page.locator('.hud')).toBeVisible();
+    expect(await page.evaluate(() => window.__game.state)).toBe('running');
+  });
 });

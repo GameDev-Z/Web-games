@@ -497,13 +497,18 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
 });
 
 describe('XP curve and progression pacing', () => {
-  it('XP curve is steep, grows monotonically and requires 12 XP for level 2', () => {
+  it('XP curve grows monotonically up to level 30 and then stays flat for long endless runs', () => {
     expect(xpRequired(1)).toBe(12);
     let prev = 0;
-    for (let l = 1; l <= LEVEL_CAP; l++) {
+    for (let l = 1; l <= 30; l++) {
       const need = xpRequired(l);
       expect(need).toBeGreaterThan(prev);
       prev = need;
+    }
+    // С 30-го уровня и выше стоимость следующего уровня одинаковая — опыт не «замедляется» после 20 минут бесконечного режима.
+    const cap = xpRequired(30);
+    for (let l = 31; l <= LEVEL_CAP; l++) {
+      expect(xpRequired(l)).toBe(cap);
     }
     expect(totalXpForLevel(10)).toBeGreaterThan(450);
     expect(totalXpForLevel(25)).toBeGreaterThan(4500);
@@ -512,7 +517,8 @@ describe('XP curve and progression pacing', () => {
   it('maxing all seven attributes requires far more levels than a story run can provide', () => {
     expect(MAX_ATTR_POINTS).toBe(63);
     expect(totalXpForLevel(31)).toBeGreaterThan(7500);
-    expect(totalXpForLevel(61)).toBeGreaterThan(35000);
-    expect(totalXpForLevel(61) / totalXpForLevel(31)).toBeGreaterThan(3.5);
+    expect(totalXpForLevel(61) - totalXpForLevel(31)).toBe(30 * xpRequired(30));
+    expect(totalXpForLevel(61)).toBeGreaterThan(25000);
+    expect(totalXpForLevel(61) / totalXpForLevel(31)).toBeGreaterThan(3.2);
   });
 });

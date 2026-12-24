@@ -669,9 +669,13 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
 //  Опыт и выбор карточек при повышении уровня
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** После 30-го уровня стоимость следующего уровня больше не растёт — иначе бесконечный режим после 20 минут почти перестаёт давать уровни. */
+export const XP_FLAT_FROM_LEVEL = 30;
+
 /** Сколько опыта нужно, чтобы подняться с уровня `level` на следующий. */
 export function xpRequired(level: number): number {
-  const l = Math.max(0, level - 1);
+  const effectiveLevel = Math.min(Math.max(1, level), XP_FLAT_FROM_LEVEL);
+  const l = effectiveLevel - 1;
   return Math.floor(12 + l * 6.5 + Math.pow(l, 1.7) * 1.4);
 }
 
