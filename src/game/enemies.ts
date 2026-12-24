@@ -426,6 +426,7 @@ export function createEnemy(game: Game, def: EnemyDef, id: number, x: number, y:
     resist: def.resist ? { ...def.resist } : {},
     burnUntil: 0,
     burnDps: 0,
+    burnTriggerDps: 0,
     burnTick: 0,
     poisonUntil: 0,
     poisonDps: 0,

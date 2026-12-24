@@ -138,7 +138,7 @@ export function menuTemplate(p: MenuParams): string {
         <div class="eyebrow"><span class="eyebrow-dot"></span> Мультяшный рогалик-выживание</div>
         <h1 class="game-logo" aria-label="Сумрак"><span class="logo-sun"></span><span class="logo-line">СУМ</span><span class="logo-line logo-line--accent">РАК</span></h1>
         <p class="game-tagline">Рассвет не наступит сам.</p>
-        <p class="menu-desc">Пять отважных героев, пятнадцать тварей из ночного леса и один очень голодный Пожиратель Сумрака. Семь атрибутов, четыре стихии, 20 артефактов и уникальные способности каждого героя — держись до рассвета!</p>
+        <p class="menu-desc">Пять отважных героев, пятнадцать тварей из ночного леса и один очень голодный Пожиратель Сумрака. Семь атрибутов, четыре стихии, ${ARTIFACT_LIST.length} артефактов и уникальные способности каждого героя — держись до рассвета!</p>
         <div class="menu-actions">
           <button class="btn btn--primary btn--mode" data-action="select-mode" data-mode="story">
             <span class="btn-ic btn-ic--round">${icon('play')}</span>
@@ -493,8 +493,8 @@ export function howToTemplate(musicEnabled: boolean, soundEnabled: boolean): str
           </details>`;
         }).join('')}
       </div>
-      <h3 class="howto-subtitle">20 артефактов</h3>
-      <p class="howto-lead-small">Каждые 10 уровней и с реликвии минибосса герой выбирает один из трёх артефактов на величественных карточках. Карточки можно перевыбрать (реролл, клавиша R): в сюжете даётся 3 реролла на забег, в бесконечном — 3 базовых и ещё +1 за каждые 2 минуты. Повторные не выпадают; когда собраны все 20, награда превращается в +25 HP и +250 очков. Сила артефактов растёт от Удачи, а «Счастливая монетка» усиливает все остальные.</p>
+      <h3 class="howto-subtitle">${ARTIFACT_LIST.length} артефактов</h3>
+      <p class="howto-lead-small">Каждые 10 уровней и с реликвии минибосса герой выбирает один из трёх артефактов на величественных карточках. Редкие артефакты — базовая подготовка, эпические — заготовки для билда, легендарные — его ядро. Шанс редких выше, но каждое очко Удачи повышает шанс эпических и легендарных. Карточки можно перевыбрать (реролл, клавиша R): в сюжете даётся 3 реролла на забег, в бесконечном — 3 базовых и ещё +1 за каждые 2 минуты. Повторные не выпадают; когда собраны все ${ARTIFACT_LIST.length}, награда превращается в +25 HP и +250 очков. Сила артефактов растёт от Удачи, а «Счастливая монетка» усиливает все остальные.</p>
       <div class="artifact-gallery">
         ${ARTIFACT_LIST.map(
           (a) => `<article class="artifact-card rarity--${a.rarity}" style="--art-color:${a.color}">
@@ -806,7 +806,7 @@ export function resultTemplate(p: ResultParams): string {
             <div class="result-abilities">${abilityIcons(stats.abilities)}</div>
           </div>
           <div class="result-abilities-wrap">
-            <span class="result-sub">Артефакты (${stats.artifacts?.length ?? 0}/20)</span>
+            <span class="result-sub">Артефакты (${stats.artifacts?.length ?? 0}/${ARTIFACT_LIST.length})</span>
             <div class="result-artifacts">${artifactIcons(stats.artifacts ?? [])}</div>
           </div>
           <div class="result-actions">
@@ -839,7 +839,7 @@ export function resultTemplate(p: ResultParams): string {
           <div class="result-abilities">${abilityIcons(stats.abilities)}</div>
         </div>
         <div class="result-abilities-wrap">
-          <span class="result-sub">Артефакты (${stats.artifacts?.length ?? 0}/20)</span>
+          <span class="result-sub">Артефакты (${stats.artifacts?.length ?? 0}/${ARTIFACT_LIST.length})</span>
           <div class="result-artifacts">${artifactIcons(stats.artifacts ?? [])}</div>
         </div>
         <div class="result-actions">

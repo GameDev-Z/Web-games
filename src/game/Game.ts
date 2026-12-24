@@ -1407,7 +1407,7 @@ export class Game {
         const radius = 155 * Math.sqrt(stats.areaMult);
         const targets = this.enemies.filter((e) => e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= radius + e.radius);
         if (targets.length > 0) {
-          p.frostBeadsTimer = 6.5;
+          p.frostBeadsTimer = 6.5 * this.stats.cooldownMult;
           const dmg = (18 + 1.6 * p.attrs.arcana + 1.2 * p.attrs.element) * this.artifactPower * stats.abilityMult;
           for (const enemy of targets) {
             this.damageEnemy(enemy, dmg, p.x, p.y, {
@@ -1715,6 +1715,10 @@ export class Game {
       if (enemy.kind === 'hound' && enemy.state === 'recover') {
         amount *= 1.25;
       }
+      // «Клык охотника»: процентный урон от максимального здоровья цели — полезен в долгих играх
+      if (this.stats.weaponMaxHpPct > 0 && opts.source === 'weapon') {
+        amount += Math.max(1, enemy.maxHp * this.stats.weaponMaxHpPct);
+      }
       if (enemy.shieldUp) amount *= 0.3;
       if (this.stats.executeThreshold > 0 && enemy.hp / enemy.maxHp <= this.stats.executeThreshold) {
         amount *= 1 + this.stats.executeBonus;
@@ -1723,6 +1727,34 @@ export class Game {
     } else {
       amount = Math.max(0.5, rawDamage);
     }
+
+    // Планируем стихийные статусы заранее: «Солнечное пламя» добавляет весь урон горения
+    // к основному удару до применения урона (чтобы смерть от него обрабатывалась один раз).
+    const statusMul = 1 + this.stats.statusDurationBonus;
+    let pendingBurn: { dps: number; triggerDps: number; duration: number } | null = null;
+    let pendingPoison: { dps: number; duration: number } | null = null;
+    let instantBurnBonus = 0;
+    if (!opts.dot) {
+      for (const [el, part] of portions) {
+        if (part <= 0) continue;
+        if (el === 'fire') {
+          const duration = (3.0 + this.stats.burnDurationBonus) * statusMul;
+          const dps = part * 0.1;
+          const triggerDps = amount * this.stats.burnTriggerRatio;
+          if (this.stats.instantBurn) {
+            instantBurnBonus += (dps + triggerDps) * duration;
+          } else {
+            pendingBurn = { dps, triggerDps, duration };
+          }
+        } else if (el === 'poison') {
+          pendingPoison = {
+            dps: part * 0.075,
+            duration: 4.0 * (1 + this.stats.poisonDurationBonus) * statusMul,
+          };
+        }
+      }
+    }
+    if (instantBurnBonus > 0) amount += instantBurnBonus;
 
     const hpBefore = enemy.hp;
     const dealt = Math.min(amount, hpBefore);
@@ -1754,18 +1786,29 @@ export class Game {
 
     // Стихийные эффекты от попаданий героя (основная стихия + стихийные части оружия)
     if (!opts.dot && enemy.hp > 0) {
-      const statusMul = 1 + this.stats.statusDurationBonus;
+      if (pendingBurn) {
+        if (this.time >= enemy.burnUntil) {
+          enemy.burnTick = 0.5;
+          enemy.burnDps = 0;
+          enemy.burnTriggerDps = 0;
+        }
+        enemy.burnUntil = Math.max(enemy.burnUntil, this.time + pendingBurn.duration);
+        enemy.burnDps = Math.max(enemy.burnDps, pendingBurn.dps);
+        enemy.burnTriggerDps = Math.max(enemy.burnTriggerDps, pendingBurn.triggerDps);
+      }
+      if (pendingPoison) {
+        const tickInterval = 0.5 * this.stats.poisonTickIntervalMult;
+        if (this.time >= enemy.poisonUntil) {
+          enemy.poisonTick = tickInterval;
+          enemy.poisonDps = 0;
+        }
+        enemy.poisonUntil = Math.max(enemy.poisonUntil, this.time + pendingPoison.duration);
+        if (this.stats.poisonStacking) enemy.poisonDps += pendingPoison.dps;
+        else enemy.poisonDps = Math.max(enemy.poisonDps, pendingPoison.dps);
+      }
       for (const [el, part] of portions) {
         if (part <= 0) continue;
-        if (el === 'fire') {
-          if (this.time >= enemy.burnUntil) enemy.burnTick = 0.5;
-          enemy.burnUntil = Math.max(enemy.burnUntil, this.time + 3.0 * statusMul);
-          enemy.burnDps = Math.max(enemy.burnDps, part * 0.1);
-        } else if (el === 'poison') {
-          if (this.time >= enemy.poisonUntil) enemy.poisonTick = 0.5;
-          enemy.poisonUntil = Math.max(enemy.poisonUntil, this.time + 4.0 * statusMul);
-          enemy.poisonDps = Math.max(enemy.poisonDps, part * 0.075);
-        } else if (el === 'storm') {
+        if (el === 'storm') {
           enemy.shockUntil = Math.max(enemy.shockUntil, this.time + 2.0 * statusMul);
         } else if (el === 'frost' && opts.slowFactor === undefined && (opts.source === 'weapon' || opts.source === 'bladestorm')) {
           this.applySlowToEnemy(enemy, clamp(0.86 - this.stats.slowPower, 0.4, 0.95), 1.2 * statusMul);
@@ -2087,14 +2130,14 @@ export class Game {
     if (stats.frostBeads) {
       const art = getArtifact('frost_beads');
       // Вне боя таймер опрашивает врагов каждые 0.35 с — это готовность.
-      add('artifact:frost_beads', 'artifact', art.name, art.icon, art.color, p.frostBeadsTimer, 6.5, 0.35);
+      add('artifact:frost_beads', 'artifact', art.name, art.icon, art.color, p.frostBeadsTimer, 6.5 * stats.cooldownMult, 0.35);
     }
 
     // Артефакт «Пламенное сердце»: перезарядка 5 с после срабатывания
     if (stats.flameHeart) {
       const art = getArtifact('flame_heart');
       const remaining = Math.max(0, p.flameHeartReadyAt - this.time);
-      add('artifact:flame_heart', 'artifact', art.name, art.icon, art.color, remaining, 5);
+      add('artifact:flame_heart', 'artifact', art.name, art.icon, art.color, remaining, 5 * stats.cooldownMult);
     }
 
     return items;
@@ -2159,7 +2202,7 @@ export class Game {
     const p = this.player;
     while (this.pendingArtifactSources.length > 0) {
       const source = this.pendingArtifactSources.shift()!;
-      const choices = artifactChoices(p.artifacts, this.rng, 3);
+      const choices = artifactChoices(p.artifacts, this.rng, 3, p.attrs.luck);
       if (choices.length === 0) {
         this.grantOverflowReward();
         continue;
@@ -2619,7 +2662,7 @@ export class Game {
     });
     // Артефакт «Пламенное сердце»: огненный взрыв в ответ на полученный урон
     if (stats.flameHeart && this.time >= p.flameHeartReadyAt) {
-      p.flameHeartReadyAt = this.time + 5;
+      p.flameHeartReadyAt = this.time + 5 * this.stats.cooldownMult;
       const radius = 130 * Math.sqrt(stats.areaMult);
       const dmg = (24 + 2.5 * p.level) * this.artifactPower;
       this.fx.ring(p.x, p.y, radius, 0.45, '#ff8a3d', 9, false, 24);
@@ -3114,7 +3157,8 @@ export class Game {
         enemy.burnTick -= dt;
         if (enemy.burnTick <= 0) {
           enemy.burnTick = 0.5;
-          this.damageEnemy(enemy, enemy.burnDps * 0.5, enemy.x, enemy.y, {
+          const burnDamage = (enemy.burnDps + enemy.burnTriggerDps) * 0.5;
+          this.damageEnemy(enemy, burnDamage, enemy.x, enemy.y, {
             source: 'ability',
             element: 'fire',
             dot: true,
@@ -3128,8 +3172,9 @@ export class Game {
       if (this.time < enemy.poisonUntil) {
         enemy.poisonTick -= dt;
         if (enemy.poisonTick <= 0) {
-          enemy.poisonTick = 0.5;
-          this.damageEnemy(enemy, enemy.poisonDps * 0.5, enemy.x, enemy.y, {
+          enemy.poisonTick = 0.5 * this.stats.poisonTickIntervalMult;
+          const poisonDamage = enemy.poisonDps * 0.5 + enemy.maxHp * this.stats.poisonMaxHpTickPct;
+          this.damageEnemy(enemy, poisonDamage, enemy.x, enemy.y, {
             source: 'ability',
             element: 'poison',
             dot: true,
