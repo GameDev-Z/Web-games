@@ -28,7 +28,7 @@ describe('minibosses', () => {
       expect(mini.hp).toBeLessThan(1000);
       expect(mini.xp).toBeGreaterThanOrEqual(40);
       // С каждого минибосса падает артефакт из общего пула
-      expect(Object.keys(ARTIFACTS).length).toBe(20);
+      expect(Object.keys(ARTIFACTS).length).toBe(25);
     }
   });
 

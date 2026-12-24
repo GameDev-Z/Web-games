@@ -240,6 +240,15 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
     frostBeads: false,
     toxicTooth: false,
     secondHeart: false,
+    cooldownMult: 1,
+    weaponMaxHpPct: 0,
+    burnDurationBonus: 0,
+    burnTriggerRatio: 0,
+    instantBurn: false,
+    poisonDurationBonus: 0,
+    poisonTickIntervalMult: 1,
+    poisonMaxHpTickPct: 0,
+    poisonStacking: false,
   };
 
   const addInfusion = (elementId: ElementId): void => {
@@ -609,15 +618,12 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
     }
   }
 
-  // ── Артефакты (20 уникальных предметов) ───────────────────────────────────
+  // ── Артефакты (25 уникальных предметов) ───────────────────────────────────
   if (hasArt('ember')) stats.elementMult.fire += 0.3 * artifactPower;
   if (hasArt('frost_vein')) stats.elementMult.frost += 0.3 * artifactPower;
   if (hasArt('lightning_rod')) stats.elementMult.storm += 0.3 * artifactPower;
   if (hasArt('venom_vial')) stats.elementMult.poison += 0.3 * artifactPower;
-  if (hasArt('hunter_fang')) {
-    stats.executeThreshold = Math.max(stats.executeThreshold, 0.35);
-    stats.executeBonus += 0.3 * artifactPower;
-  }
+  if (hasArt('hunter_fang')) stats.weaponMaxHpPct += 0.01 * artifactPower;
   if (hasArt('giant_heart')) {
     maxHpMult *= 1 + 0.25 * artifactPower;
   }
@@ -629,16 +635,15 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
     stats.critChance += 0.08 * artifactPower;
     stats.critMult += 0.25 * artifactPower;
   }
-  if (hasArt('hourglass')) stats.attackSpeedMult *= 1 + 0.12 * artifactPower;
+  if (hasArt('hourglass')) {
+    stats.attackSpeedMult *= 1 + 0.12 * artifactPower;
+    stats.cooldownMult *= Math.max(0.5, 1 - 0.1 * artifactPower);
+  }
   if (hasArt('star_lens')) {
     stats.areaMult *= 1 + 0.18 * artifactPower;
     stats.pickupRadius *= 1 + 0.15 * artifactPower;
   }
   if (hasArt('blood_chalice')) stats.lifesteal += 0.04 * artifactPower;
-  if (hasArt('thorn_carapace')) {
-    stats.damageTakenMult *= Math.max(0.5, 1 - 0.08 * artifactPower);
-    stats.contactThorns += 14 * artifactPower;
-  }
   if (hasArt('wanderer_magnet')) {
     stats.pickupRadius *= 1 + 0.25 * artifactPower;
     stats.pickupHeal += 1;
@@ -650,11 +655,33 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
   if (hasArt('flame_heart')) stats.flameHeart = true;
   if (hasArt('frost_beads')) stats.frostBeads = true;
   if (hasArt('storm_horseshoe')) stats.stormHorseshoe = true;
-  if (hasArt('toxic_tooth')) stats.toxicTooth = true;
   if (hasArt('second_heart')) stats.secondHeart = true;
+  // Яд
+  if (hasArt('toxic_sac')) stats.poisonDurationBonus += 0.5 * artifactPower;
+  if (hasArt('toxic_tooth')) {
+    stats.toxicTooth = true;
+    stats.poisonMaxHpTickPct += 0.001 * artifactPower;
+  }
+  if (hasArt('venom_gland')) {
+    stats.poisonTickIntervalMult *= 1 / (1 + 0.2 * artifactPower);
+  }
+  if (hasArt('plague_idol')) stats.poisonStacking = true;
+  // Пламя
+  if (hasArt('burn_wick')) stats.burnDurationBonus += 2 * artifactPower;
+  if (hasArt('pyre')) stats.burnTriggerRatio += 0.2 * artifactPower;
+  if (hasArt('solar_flare')) stats.instantBurn = true;
+
+  // «Песочные часы»: ускоряют перезарядки способностей, артефактов и рывка
+  if (stats.cooldownMult !== 1) {
+    stats.dashCooldownMult *= stats.cooldownMult;
+    if (stats.periodicStrike) stats.periodicStrike.interval *= stats.cooldownMult;
+    if (stats.periodicNova) stats.periodicNova.interval *= stats.cooldownMult;
+    for (const pulse of stats.supportPulses) pulse.interval *= stats.cooldownMult;
+  }
 
   // Ограничения, чтобы бонусы не ломали баланс
   stats.elementResist = Math.max(0, Math.min(0.7, stats.elementResist));
+  stats.cooldownMult = Math.max(0.4, stats.cooldownMult);
   stats.dashCooldownMult = Math.max(0.4, stats.dashCooldownMult);
   stats.lifesteal = Math.min(0.35, stats.lifesteal);
   stats.statusResist = Math.max(0, Math.min(0.75, stats.statusResist));

@@ -1568,6 +1568,28 @@ kbd {
   opacity: 0.42;
   animation: artifactHaloSpin 14s linear infinite;
 }
+.artifact-choice-card.rarity--epic .artifact-choice-frame {
+  opacity: 0.46;
+}
+.artifact-choice-card.rarity--legendary .artifact-choice-frame {
+  opacity: 0.8;
+  box-shadow: inset 0 0 26px rgba(255, 209, 92, 0.16);
+}
+.artifact-choice-card.rarity--legendary .artifact-choice-halo {
+  opacity: 0.72;
+  filter: blur(13px);
+}
+.artifact-choice-card.rarity--legendary::before {
+  animation-duration: 3.4s;
+}
+.artifact-choice-card.rarity--legendary .artifact-choice-orb {
+  box-shadow: 0 0 0 3px rgba(255, 209, 92, 0.24), 0 0 26px rgba(255, 209, 92, 0.45), inset 0 3px 0 rgba(255, 255, 255, 0.28);
+  animation: legendaryOrbPulse 2.8s ease-in-out infinite alternate;
+}
+@keyframes legendaryOrbPulse {
+  from { transform: scale(1); filter: brightness(1); }
+  to { transform: scale(1.045); filter: brightness(1.14); }
+}
 .artifact-choice-key {
   position: absolute;
   left: 11px;

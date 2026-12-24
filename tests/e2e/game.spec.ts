@@ -430,11 +430,11 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     await expect(page.locator('.hero-abilities-card').nth(3)).not.toContainText('Метеор');
     await expect(page.locator('.hero-abilities-card').nth(4)).toContainText('Метеор');
     // Галерея артефактов: ровно 20 уникальных карточек
-    await expect(page.locator('.artifact-gallery .artifact-card')).toHaveCount(20);
+    await expect(page.locator('.artifact-gallery .artifact-card')).toHaveCount(25);
     const artifactNames = await page.locator('.artifact-gallery .artifact-card strong').allTextContents();
-    expect(artifactNames).toHaveLength(20);
-    expect(new Set(artifactNames).size).toBe(20);
-    await expect(page.locator('.screen--howto')).toContainText('20 артефактов');
+    expect(artifactNames).toHaveLength(25);
+    expect(new Set(artifactNames).size).toBe(25);
+    await expect(page.locator('.screen--howto')).toContainText('25 артефактов');
     await expect(page.locator('.screen--howto')).toContainText('Пробел');
     await expect(page.locator('.screen--howto')).toContainText('Бесконечный режим');
     await page.locator('.screen--howto .page-topbar [data-action="back"]').click();
@@ -559,8 +559,8 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(afterFirst.artifacts).toEqual([firstArtifact]);
     expect(afterFirst.offer).toEqual([]);
     await expect(page.locator('.toast--artifact').last()).toContainText('Артефакт · награда за уровень');
-    await expect(page.locator('.toast--artifact').last()).toContainText('1/20');
-    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 1/20');
+    await expect(page.locator('.toast--artifact').last()).toContainText('1/25');
+    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 1/25');
 
     // Реликвия с минибосса лежит на земле; при подборе открывается выбор из трёх карточек
     const pickup = await page.evaluate(async () => {
@@ -595,7 +595,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(afterPickup.artifacts).toHaveLength(2);
     expect(afterPickup.artifacts).toContain(firstArtifact);
     expect(afterPickup.artifacts).toContain(secondArtifact);
-    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 2/20');
+    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 2/25');
     await expect(page.locator('.toast--artifact').last()).toContainText('добыча с минибосса');
 
     // «Второе сердце» спасает от смертельного удара
@@ -739,8 +739,8 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(after.miniboss).toBeNull();
     expect(after.artifacts).toHaveLength(1);
     expect(after.artifactToasts.join(' ')).toContain('добыча с минибосса');
-    expect(after.artifactToasts.join(' ')).toContain('1/20');
-    expect(after.hudArtifacts).toContain('Артефакты 1/20');
+    expect(after.artifactToasts.join(' ')).toContain('1/25');
+    expect(after.hudArtifacts).toContain('Артефакты 1/25');
     expect(after.bossBarHidden).toBe(true);
     expect(after.state).toBe('running');
   });
@@ -1442,7 +1442,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     await expect(page.locator('.pause-modal')).toBeVisible();
     const pauseBtn = page.locator('[data-action="pause-artifacts"]');
     await expect(pauseBtn).toBeVisible();
-    await expect(pauseBtn).toContainText('2/20');
+    await expect(pauseBtn).toContainText('2/25');
     await pauseBtn.click();
 
     await expect(page.locator('.pause-modal--artifacts')).toBeVisible();
@@ -1470,5 +1470,76 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     await page.locator('[data-action="resume"]').click();
     await expect(page.locator('.hud')).toBeVisible();
     expect(await page.evaluate(() => window.__game.state)).toBe('running');
+  });
+
+  test('новые артефакты: процентный урон, многослойный яд и мгновенное горение работают в бою', async ({ page }) => {
+    await page.evaluate(() => {
+      window.__app.startRun('iskra', 'story');
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+    });
+    await page.waitForTimeout(250);
+    const r = await page.evaluate(() => {
+      const g = window.__game;
+      // 1. «Клык охотника»: процентный урон от максимального HP цели
+      g.grantArtifact('hunter_fang');
+      const t1 = g.debugSpawnTarget(100, 0, 1000, 'slime');
+      const dealt = g.damageEnemy(t1, 10, g.player.x, g.player.y, { source: 'weapon', element: 'physical' });
+      const hp1 = t1.hp;
+
+      // 2. Яд: длительность, процент HP за тик, ускоренные тики и стаки
+      g.grantArtifact('venom_vial');
+      g.grantArtifact('toxic_sac');
+      g.grantArtifact('toxic_tooth');
+      g.grantArtifact('venom_gland');
+      g.grantArtifact('plague_idol');
+      const t2 = g.debugSpawnTarget(120, 0, 10000, 'slime');
+      g.damageEnemy(t2, 100, g.player.x, g.player.y, { source: 'weapon', element: 'poison' });
+      const oneDps = t2.poisonDps;
+      g.damageEnemy(t2, 100, g.player.x, g.player.y, { source: 'weapon', element: 'poison' });
+      const twoDps = t2.poisonDps;
+
+      // 3. Пламя: длительность, 20% урона-триггера в секунду и мгновенное горение
+      g.grantArtifact('ember');
+      g.grantArtifact('burn_wick');
+      g.grantArtifact('pyre');
+      const t3 = g.debugSpawnTarget(140, 0, 10000, 'slime');
+      g.damageEnemy(t3, 100, g.player.x, g.player.y, { source: 'weapon', element: 'fire' });
+      const burnDuration = t3.burnUntil - g.time;
+      const burnTrigger = t3.burnTriggerDps;
+      g.grantArtifact('solar_flare');
+      const t4 = g.debugSpawnTarget(160, 0, 10000, 'slime');
+      const fireDealt = g.damageEnemy(t4, 100, g.player.x, g.player.y, { source: 'weapon', element: 'fire' });
+      const instantBurnUntil = t4.burnUntil;
+
+      g.enemies.length = 0;
+      return {
+        dealt,
+        hp1,
+        oneDps,
+        twoDps,
+        poisonDurationBonus: g.stats.poisonDurationBonus,
+        poisonTickIntervalMult: g.stats.poisonTickIntervalMult,
+        poisonMaxHpTickPct: g.stats.poisonMaxHpTickPct,
+        burnDuration,
+        burnTrigger,
+        fireDealt,
+        instantBurnUntil,
+      };
+    });
+    expect(r.dealt).toBeGreaterThan(15); // 10 базового + ~10 (1% от 1000 HP)
+    expect(r.hp1).toBeCloseTo(1000 - r.dealt);
+    expect(r.oneDps).toBeGreaterThan(0);
+    expect(r.twoDps).toBeGreaterThan(r.oneDps); // «Змеиный идол» складывает яд
+    expect(r.poisonDurationBonus).toBeCloseTo(0.5);
+    expect(r.poisonTickIntervalMult).toBeCloseTo(1 / 1.2);
+    expect(r.poisonMaxHpTickPct).toBeCloseTo(0.001);
+    expect(r.burnDuration).toBeGreaterThan(4.5); // 3 + 2 секунды
+    expect(r.burnTrigger).toBeGreaterThan(0);
+    expect(r.fireDealt).toBeGreaterThan(100); // весь урон горения уже внутри удара
+    expect(r.instantBurnUntil).toBe(0); // горение не остаётся висеть
   });
 });

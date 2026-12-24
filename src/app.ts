@@ -3,6 +3,7 @@ import { AudioEngine } from './game/audio';
 import { Input } from './game/input';
 import { HEROES, HERO_LIST } from './game/heroes';
 import { ATTR_DEFS, getUnlockedAbilityIds } from './game/upgrades';
+import { ARTIFACT_LIST } from './game/artifacts';
 import { STORAGE_KEYS, HERO_IDS, STORY_WAVE_COUNT } from './game/constants';
 import type { AbilityDef, AnyEnemyKind, ArtifactDef, ArtifactId, AttrId, HeroId, ModeId, RunStats } from './game/types';
 import { drawHeroPortrait } from './game/render/heroArt';
@@ -695,13 +696,13 @@ export class App {
     const el = document.createElement('div');
     el.className = 'toast toast--artifact';
     if (!artifact) {
-      el.innerHTML = `<span class="toast-ic toast-ic--artifact">✦</span><div class="toast-body"><em>Коллекция ${count}/20 · все артефакты собраны</em><strong>+25 HP и +250 очков</strong><span>Дальнейшие награды превращаются в бонус к здоровью и счёту.</span></div>`;
+      el.innerHTML = `<span class="toast-ic toast-ic--artifact">✦</span><div class="toast-body"><em>Коллекция ${count}/${ARTIFACT_LIST.length} · все артефакты собраны</em><strong>+25 HP и +250 очков</strong><span>Дальнейшие награды превращаются в бонус к здоровью и счёту.</span></div>`;
       this.pushToast(el, 4600);
       return;
     }
     el.style.setProperty('--art-color', artifact.color);
     const kicker = source === 'miniboss' ? 'Артефакт · добыча с минибосса' : 'Артефакт · награда за уровень';
-    el.innerHTML = `<span class="toast-ic toast-ic--artifact">${artifact.icon}</span><div class="toast-body"><em>${kicker} · ${count}/20</em><strong>${artifact.name}</strong><span>${artifact.description}</span></div>`;
+    el.innerHTML = `<span class="toast-ic toast-ic--artifact">${artifact.icon}</span><div class="toast-body"><em>${kicker} · ${count}/${ARTIFACT_LIST.length}</em><strong>${artifact.name}</strong><span>${artifact.description}</span></div>`;
     this.pushToast(el, 5200);
   }
 

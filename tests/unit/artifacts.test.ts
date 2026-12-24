@@ -6,6 +6,7 @@ import {
   ARTIFACT_RARITY_LABEL,
   artifactChoices,
   artifactPotency,
+  artifactRarityWeights,
   getArtifact,
   rollArtifact,
 } from '../../src/game/artifacts';
@@ -25,12 +26,12 @@ const attrs = (p: number, a: number, v: number, ar: number, el = 1, res = 1, lk 
 });
 
 describe('artifact collection', () => {
-  it('defines exactly 20 unique artifacts with icons, descriptions and flavor', () => {
-    expect(ARTIFACT_LIST).toHaveLength(20);
-    expect(ARTIFACT_IDS).toHaveLength(20);
-    expect(new Set(ARTIFACT_LIST.map((a) => a.id)).size).toBe(20);
-    expect(new Set(ARTIFACT_LIST.map((a) => a.name)).size).toBe(20);
-    expect(new Set(ARTIFACT_LIST.map((a) => a.icon)).size).toBeGreaterThanOrEqual(17);
+  it('defines 25 unique artifacts with icons, descriptions and flavor', () => {
+    expect(ARTIFACT_LIST).toHaveLength(25);
+    expect(ARTIFACT_IDS).toHaveLength(25);
+    expect(new Set(ARTIFACT_LIST.map((a) => a.id)).size).toBe(25);
+    expect(new Set(ARTIFACT_LIST.map((a) => a.name)).size).toBe(25);
+    expect(new Set(ARTIFACT_LIST.map((a) => a.icon)).size).toBeGreaterThanOrEqual(23);
     for (const artifact of ARTIFACT_LIST) {
       expect(artifact.description.length).toBeGreaterThan(12);
       expect(artifact.flavor.length).toBeGreaterThan(10);
@@ -41,11 +42,11 @@ describe('artifact collection', () => {
       expect(getArtifact(artifact.id)).toBe(artifact);
       expect(ARTIFACTS[artifact.id]).toBe(artifact);
     }
-    // Все три редкости представлены (для величия карточек)
+    // Редких больше, эпические — заготовки, легендарные — ядро билдов
     const rarities = ARTIFACT_LIST.map((a) => a.rarity);
-    expect(rarities.filter((r) => r === 'rare')).toHaveLength(8);
-    expect(rarities.filter((r) => r === 'epic')).toHaveLength(7);
-    expect(rarities.filter((r) => r === 'legendary')).toHaveLength(5);
+    expect(rarities.filter((r) => r === 'rare')).toHaveLength(11);
+    expect(rarities.filter((r) => r === 'epic')).toHaveLength(10);
+    expect(rarities.filter((r) => r === 'legendary')).toHaveLength(4);
   });
 
   it('offers exactly three distinct unowned artifacts for the choice modal', () => {
@@ -64,27 +65,50 @@ describe('artifact collection', () => {
     }
     expect(seenFirst.size).toBeGreaterThan(5);
     // Когда осталось меньше трёх — показываем сколько есть
-    const almostAll = ARTIFACT_LIST.slice(0, 18).map((a) => a.id);
+    const almostAll = ARTIFACT_LIST.slice(0, ARTIFACT_LIST.length - 2).map((a) => a.id);
     const lastTwo = artifactChoices(almostAll, rng);
     expect(lastTwo).toHaveLength(2);
-    expect(new Set(lastTwo.map((a) => a.id))).toEqual(new Set(ARTIFACT_LIST.slice(18).map((a) => a.id)));
-    const oneLeft = artifactChoices(ARTIFACT_LIST.slice(0, 19).map((a) => a.id), rng);
+    expect(new Set(lastTwo.map((a) => a.id))).toEqual(new Set(ARTIFACT_LIST.slice(-2).map((a) => a.id)));
+    const oneLeft = artifactChoices(ARTIFACT_LIST.slice(0, ARTIFACT_LIST.length - 1).map((a) => a.id), rng);
     expect(oneLeft).toHaveLength(1);
     expect(artifactChoices([...ARTIFACT_IDS], rng)).toEqual([]);
   });
 
-  it('rolls only unowned artifacts and returns null when all 20 are collected', () => {
+  it('rarity weights favor rare artifacts and Luck raises epic/legendary chances', () => {
+    const base = artifactRarityWeights(1);
+    const lucky = artifactRarityWeights(10);
+    expect(base.rare).toBeGreaterThan(base.epic);
+    expect(base.epic).toBeGreaterThan(base.legendary);
+    expect(lucky.epic).toBeGreaterThan(base.epic);
+    expect(lucky.legendary).toBeGreaterThan(base.legendary);
+    expect(base.rare / (base.rare + base.epic + base.legendary)).toBeGreaterThan(0.7);
+    expect(lucky.epic / (lucky.rare + lucky.epic + lucky.legendary)).toBeGreaterThan(base.epic / (base.rare + base.epic + base.legendary));
+    // Эмпирически: при высокой Удаче легендарных и эпических карточек в предложениях больше
+    const countHigh = (luck: number, seed: number): number => {
+      const rng = new RNG(seed);
+      let high = 0;
+      for (let i = 0; i < 300; i++) {
+        for (const a of artifactChoices([], rng, 3, luck)) {
+          if (a.rarity !== 'rare') high++;
+        }
+      }
+      return high;
+    };
+    expect(countHigh(10, 123)).toBeGreaterThan(countHigh(1, 123));
+  });
+
+  it('rolls only unowned artifacts and returns null when all are collected', () => {
     const rng = new RNG(2024);
     const owned: ArtifactId[] = [];
     const seen = new Set<ArtifactId>();
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < ARTIFACT_LIST.length; i++) {
       const next = rollArtifact(owned, rng);
       expect(next).not.toBeNull();
       expect(owned).not.toContain(next!.id);
       seen.add(next!.id);
       owned.push(next!.id);
     }
-    expect(seen.size).toBe(20);
+    expect(seen.size).toBe(ARTIFACT_LIST.length);
     expect(rollArtifact(owned, rng)).toBeNull();
     expect(owned.sort()).toEqual([...ARTIFACT_IDS].sort());
   });
@@ -151,6 +175,15 @@ describe('artifact effects in derived stats', () => {
 
     const hourglass = deriveStats(hero, baseAttrs(), ['hourglass']);
     expect(hourglass.attackSpeedMult).toBeCloseTo(base.attackSpeedMult * 1.12);
+    expect(hourglass.cooldownMult).toBeCloseTo(0.9);
+    expect(hourglass.dashCooldownMult).toBeCloseTo(base.dashCooldownMult * 0.9);
+    // «Песочные часы» ускоряют и периодические способности, и поддерживающие импульсы
+    const vyugaPulse = deriveStats(HEROES.vyuga, attrs(1, 1, 1, 1, 6), []);
+    const vyugaPulseFast = deriveStats(HEROES.vyuga, attrs(1, 1, 1, 1, 6), ['hourglass']);
+    expect(vyugaPulse.supportPulses[0].interval).toBeCloseTo(7);
+    expect(vyugaPulseFast.supportPulses[0].interval).toBeCloseTo(7 * 0.9);
+    const iskraStrike = deriveStats(HEROES.iskra, attrs(1, 1, 1, 6), ['hourglass']);
+    expect(iskraStrike.periodicStrike?.interval).toBeCloseTo(4.5 * 0.9);
 
     const lens = deriveStats(hero, baseAttrs(), ['star_lens']);
     expect(lens.areaMult).toBeCloseTo(1.18);
@@ -166,17 +199,14 @@ describe('artifact effects in derived stats', () => {
     const base = deriveStats(hero, baseAttrs());
 
     const fang = deriveStats(hero, baseAttrs(), ['hunter_fang']);
-    expect(fang.executeThreshold).toBeCloseTo(0.35);
-    expect(fang.executeBonus).toBeCloseTo(0.3);
+    expect(fang.weaponMaxHpPct).toBeCloseTo(0.01);
+    expect(fang.executeThreshold).toBe(0);
+    expect(fang.executeBonus).toBe(0);
 
     const chalice = deriveStats(hero, baseAttrs(), ['blood_chalice']);
     expect(chalice.lifesteal).toBeCloseTo(base.lifesteal + 0.04);
     // У Клыка уже есть 10% вампиризма
     expect(deriveStats(HEROES.klyk, baseAttrs(), ['blood_chalice']).lifesteal).toBeCloseTo(0.14);
-
-    const thorn = deriveStats(hero, baseAttrs(), ['thorn_carapace']);
-    expect(thorn.damageTakenMult).toBeCloseTo(base.damageTakenMult * 0.92);
-    expect(thorn.contactThorns).toBeCloseTo(14);
 
     const mirror = deriveStats(hero, baseAttrs(), ['mirror_shield']);
     expect(mirror.elementResist).toBeCloseTo(0.12);
@@ -190,6 +220,33 @@ describe('artifact effects in derived stats', () => {
     expect(flags.secondHeart).toBe(true);
     // Без артефактов флаги выключены
     expect(base.flameHeart || base.frostBeads || base.stormHorseshoe || base.toxicTooth || base.secondHeart).toBe(false);
+  });
+
+  it('poison and incineration artifact sets prepare and define their playstyles', () => {
+    const hero = HEROES.iskra;
+    const rares = deriveStats(hero, baseAttrs(), ['venom_vial', 'toxic_sac']);
+    expect(rares.poisonDurationBonus).toBeCloseTo(0.5);
+    expect(rares.elementMult.poison).toBeCloseTo(1.3);
+
+    const epicPoison = deriveStats(hero, baseAttrs(), ['toxic_tooth', 'venom_gland']);
+    expect(epicPoison.toxicTooth).toBe(true);
+    expect(epicPoison.poisonMaxHpTickPct).toBeCloseTo(0.001);
+    expect(epicPoison.poisonTickIntervalMult).toBeCloseTo(1 / 1.2);
+    expect(epicPoison.poisonStacking).toBe(false);
+
+    const stacker = deriveStats(hero, baseAttrs(), ['plague_idol']);
+    expect(stacker.poisonStacking).toBe(true);
+
+    const burnRares = deriveStats(hero, baseAttrs(), ['ember', 'burn_wick']);
+    expect(burnRares.elementMult.fire).toBeCloseTo(1.3);
+    expect(burnRares.burnDurationBonus).toBeCloseTo(2);
+
+    const pyre = deriveStats(hero, baseAttrs(), ['pyre']);
+    expect(pyre.burnTriggerRatio).toBeCloseTo(0.2);
+    expect(pyre.instantBurn).toBe(false);
+
+    const solar = deriveStats(hero, baseAttrs(), ['solar_flare']);
+    expect(solar.instantBurn).toBe(true);
   });
 
   it('resilience and mirror shield stack but stay within the 70% resistance cap', () => {

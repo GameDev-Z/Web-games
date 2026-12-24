@@ -1,6 +1,6 @@
 import { ATTR_DEFS, ATTR_LIST, allAttrsMaxed, getThresholdStatus, getUnlockedAbilityIds } from '../game/upgrades';
 import { HERO_ABILITY_MAP } from '../game/heroAbilities';
-import { getArtifact } from '../game/artifacts';
+import { ARTIFACT_LIST, getArtifact } from '../game/artifacts';
 import { getEnemyDef } from '../game/enemies';
 import { STORY_BOSS_TIME, STORY_WAVE_COUNT, LEVEL_CAP, ENDLESS_BOSS_INTERVAL } from '../game/constants';
 import type { Game } from '../game/Game';
@@ -379,7 +379,7 @@ export class HudController {
         return `<span class="hud-artifact" style="--art-color:${art.color}" title="${art.name}: ${art.description}"><i>${art.icon}</i></span>`;
       })
       .join('');
-    this.els['artifacts'].innerHTML = `<span class="hud-artifacts-label">Артефакты ${ids.length}/20</span><span class="hud-artifacts-list">${icons}</span>`;
+    this.els['artifacts'].innerHTML = `<span class="hud-artifacts-label">Артефакты ${ids.length}/${ARTIFACT_LIST.length}</span><span class="hud-artifacts-list">${icons}</span>`;
   }
 
   // ── Сенсорное управление ───────────────────────────────────────────────────

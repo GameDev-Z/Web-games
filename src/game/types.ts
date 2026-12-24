@@ -27,8 +27,13 @@ export type ArtifactId =
   | 'hourglass'
   | 'star_lens'
   | 'blood_chalice'
-  | 'thorn_carapace'
   | 'wanderer_magnet'
+  | 'burn_wick'
+  | 'toxic_sac'
+  | 'pyre'
+  | 'venom_gland'
+  | 'plague_idol'
+  | 'solar_flare'
   | 'lucky_coin'
   | 'mirror_shield'
   | 'flame_heart'
@@ -356,6 +361,24 @@ export interface DerivedStats {
   frostBeads: boolean;
   toxicTooth: boolean;
   secondHeart: boolean;
+  /** Множитель перезарядок способностей, артефактов и рывка («Песочные часы») */
+  cooldownMult: number;
+  /** Дополнительный процент максимального HP цели от ударов оружием («Клык охотника») */
+  weaponMaxHpPct: number;
+  /** Добавка к длительности горения в секундах («Тлеющий фитиль») */
+  burnDurationBonus: number;
+  /** Доля урона, вызвавшего горение, в секунду («Погребальный костёр») */
+  burnTriggerRatio: number;
+  /** Весь урон горения наносится мгновенно («Солнечное пламя») */
+  instantBurn: boolean;
+  /** Добавка к длительности яда (доля) («Ядовитая железа») */
+  poisonDurationBonus: number;
+  /** Множитель интервала тиков яда: меньше — быстрее («Змеиная железа») */
+  poisonTickIntervalMult: number;
+  /** Доля максимального HP врага за каждый тик яда («Ядовитый клык») */
+  poisonMaxHpTickPct: number;
+  /** Яд складывается от каждого попадания («Змеиный идол») */
+  poisonStacking: boolean;
 }
 
 // ── Сущности во время забега ─────────────────────────────────────────────────
@@ -492,6 +515,8 @@ export interface Enemy {
   /** Горение (огонь) */
   burnUntil: number;
   burnDps: number;
+  /** Дополнительный урон в секунду от «Погребального костра» (доля урона, вызвавшего поджог) */
+  burnTriggerDps: number;
   burnTick: number;
   /** Отравление (яд) */
   poisonUntil: number;
