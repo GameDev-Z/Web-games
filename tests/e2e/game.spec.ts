@@ -1121,4 +1121,216 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(r.dashDealt).toBe(0);
     expect(r.afterWaitDealt).toBeGreaterThan(0);
   });
+
+  test('кружки перезарядки способностей и артефактов отображаются внизу HUD', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('iskra', 'story'));
+    await page.waitForTimeout(250);
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+      g.debugApplyBuild({ power: 1, agility: 1, vitality: 1, arcana: 10, element: 1, resilience: 3, luck: 3 });
+      g.grantArtifact('flame_heart');
+      g.grantArtifact('frost_beads');
+      g.enemies.length = 0;
+      g.pickups = [];
+    });
+    await page.waitForTimeout(300);
+
+    const readChips = () =>
+      page.evaluate(() => {
+        const wrap = document.querySelector<HTMLElement>('[data-hud="cooldowns"]')!;
+        const chips = [...document.querySelectorAll<HTMLElement>('.cooldown-chip')].map((el) => ({
+          id: el.dataset.cooldownId ?? '',
+          kind: el.dataset.cooldownKind ?? '',
+          state: el.dataset.cooldownState ?? '',
+          text: el.querySelector<HTMLElement>('.cooldown-text')?.textContent ?? '',
+          title: el.getAttribute('title') ?? '',
+          dashOffset: el.querySelector<SVGCircleElement>('.cooldown-ring-fill')?.style.strokeDashoffset ?? '',
+        }));
+        return {
+          hidden: wrap.hidden,
+          chips,
+          indicators: window.__game.getCooldownIndicators().map((item) => ({
+            id: item.id,
+            kind: item.kind,
+            name: item.name,
+            icon: item.icon,
+            ready: item.ready,
+            remaining: item.remaining,
+            total: item.total,
+          })),
+        };
+      });
+
+    const initial = await readChips();
+    expect(initial.hidden).toBe(false);
+    await expect(page.locator('.hud-cooldowns')).toBeVisible();
+    expect(initial.chips.map((c) => c.id).sort()).toEqual([
+      'artifact:flame_heart',
+      'artifact:frost_beads',
+      'iskra:arcana:10',
+      'iskra:arcana:6',
+      'iskra:luck:3',
+      'iskra:resilience:3',
+    ]);
+    expect(new Set(initial.chips.map((c) => c.id)).size).toBe(initial.chips.length);
+    expect(initial.indicators).toHaveLength(initial.chips.length);
+    expect(initial.indicators.find((i) => i.id === 'iskra:arcana:6')?.name).toBe('Звездопад');
+    expect(initial.indicators.find((i) => i.id === 'iskra:arcana:10')?.name).toBe('Сверхновая');
+    expect(initial.indicators.find((i) => i.id === 'iskra:resilience:3')?.name).toBe('Искровой щит');
+    expect(initial.indicators.find((i) => i.id === 'artifact:flame_heart')?.name).toBe('Пламенное сердце');
+    expect(initial.chips.every((c) => c.title.length > 0)).toBe(true);
+
+    // «Пламенное сердце» готово к бою, пока герой не получал урон
+    const flameBefore = initial.chips.find((c) => c.id === 'artifact:flame_heart');
+    expect(flameBefore?.state).toBe('ready');
+    expect(flameBefore?.text).toBe('');
+    expect(Number.parseFloat(flameBefore?.dashOffset || '0')).toBe(0);
+
+    // Получаем урон: сердце срабатывает и уходит на 5-секундную перезарядку
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 0;
+      g.damagePlayer(5, 0, 0);
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+      g.enemies.length = 0;
+      g.pickups = [];
+    });
+    await page.waitForTimeout(900);
+    const cooling = await readChips();
+    const flameAfter = cooling.chips.find((c) => c.id === 'artifact:flame_heart');
+    expect(flameAfter?.state).toBe('cooling');
+    expect(flameAfter?.text).not.toBe('');
+    const flameRemaining1 = Number.parseFloat(flameAfter?.text ?? '0');
+    expect(flameRemaining1).toBeGreaterThan(3);
+    expect(flameRemaining1).toBeLessThan(5);
+
+    // Остальные способности и «Ледяные чётки» показывают числовой таймер и прогресс-кольцо
+    const shield = cooling.chips.find((c) => c.id === 'iskra:resilience:3');
+    expect(shield?.state).toBe('cooling');
+    expect(Number.parseFloat(shield?.text ?? '0')).toBeGreaterThan(0);
+    expect(shield?.dashOffset).not.toBe('');
+    expect(Number.parseFloat(shield?.dashOffset || '0')).toBeGreaterThan(0);
+    const strike = cooling.chips.find((c) => c.id === 'iskra:arcana:6');
+    expect(strike).toBeDefined();
+    expect(strike?.title).toContain('Звездопад');
+
+    // Таймеры тикают вниз
+    await page.waitForTimeout(600);
+    const later = await readChips();
+    const flameLater = later.chips.find((c) => c.id === 'artifact:flame_heart');
+    expect(Number.parseFloat(flameLater?.text ?? '0')).toBeLessThan(flameRemaining1);
+    const shieldLater = later.chips.find((c) => c.id === 'iskra:resilience:3');
+    expect(Number.parseFloat(shieldLater?.text ?? '0')).toBeLessThan(Number.parseFloat(shield?.text ?? '999'));
+  });
+
+  test('бесконечный режим: минибосс не остаётся призраком с 0 HP после гибели и не блокирует следующих минибоссов', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('iskra', 'endless'));
+    await page.waitForTimeout(250);
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.bonePiles = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.hazards = [];
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+      // Изолируем сценарий: сначала минибосс на 4:00, без основного босса
+      (g as unknown as { endlessBossTimer: number }).endlessBossTimer = 9999;
+      g.debugSetTime(239.7);
+    });
+    await page.waitForTimeout(800);
+
+    const first = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        kind: g.miniboss?.kind ?? null,
+        name: document.querySelector('[data-hud="boss-name"]')?.textContent ?? '',
+        count: g.minibossCount,
+        next: g.nextMinibossTime,
+        barHidden: document.querySelector<HTMLElement>('[data-hud="boss-wrap"]')!.hidden,
+      };
+    });
+    expect(first.kind).not.toBeNull();
+    expect(first.count).toBe(1);
+    expect(first.next).toBe(480);
+    expect(first.barHidden).toBe(false);
+
+    // Пока минибосс жив, появляется основной босс (его полоса имеет приоритет)
+    await page.evaluate(() => {
+      const g = window.__game;
+      (g as unknown as { endlessBossTimer: number }).endlessBossTimer = 300;
+      g.debugSpawnBoss();
+    });
+    await page.waitForTimeout(300);
+    const both = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        boss: g.boss?.kind ?? null,
+        mini: g.miniboss?.kind ?? null,
+        isMinibossBar: document.querySelector('[data-hud="boss-wrap"]')?.classList.contains('is-miniboss'),
+        barHidden: document.querySelector<HTMLElement>('[data-hud="boss-wrap"]')!.hidden,
+      };
+    });
+    expect(both.boss).toBe('boss');
+    expect(both.mini).toBe(first.kind);
+    expect(both.barHidden).toBe(false);
+    expect(both.isMinibossBar).toBe(false);
+
+    // Убиваем основного босса: расчистка поля не должна оставить мёртвого минибосса-призрака
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.debugKillBoss();
+      g.enemies.length = 0;
+      // Оставляем только реликвию минибосса, чтобы не подбирать опыт и не открывать окно уровня
+      g.pickups = g.pickups.filter((pk) => pk.artifactReward);
+    });
+    await page.waitForTimeout(350);
+    const afterBoss = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        boss: g.boss,
+        miniboss: g.miniboss,
+        bossBarHidden: document.querySelector<HTMLElement>('[data-hud="boss-wrap"]')!.hidden,
+        state: g.state,
+        minibossRelics: g.pickups.filter((pk) => pk.artifactReward).length,
+      };
+    });
+    expect(afterBoss.boss).toBeNull();
+    expect(afterBoss.miniboss).toBeNull();
+    expect(afterBoss.bossBarHidden).toBe(true);
+    expect(afterBoss.state).toBe('running');
+    expect(afterBoss.minibossRelics).toBeGreaterThanOrEqual(1);
+
+    // Следующий минибосс приходит на 8:00, как и положено, а не блокируется навсегда
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.pickups = [];
+      (g as unknown as { endlessBossTimer: number }).endlessBossTimer = 9999;
+      g.debugSetTime(479.7);
+    });
+    await page.waitForTimeout(800);
+    const second = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        kind: g.miniboss?.kind ?? null,
+        count: g.minibossCount,
+        next: g.nextMinibossTime,
+        barHidden: document.querySelector<HTMLElement>('[data-hud="boss-wrap"]')!.hidden,
+        isMinibossBar: document.querySelector('[data-hud="boss-wrap"]')?.classList.contains('is-miniboss'),
+      };
+    });
+    expect(second.kind).not.toBeNull();
+    expect(second.kind).not.toBe(first.kind);
+    expect(second.count).toBe(2);
+    expect(second.next).toBe(720);
+    expect(second.barHidden).toBe(false);
+    expect(second.isMinibossBar).toBe(true);
+  });
 });

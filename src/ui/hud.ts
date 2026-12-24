@@ -4,9 +4,12 @@ import { getArtifact } from '../game/artifacts';
 import { getEnemyDef } from '../game/enemies';
 import { STORY_BOSS_TIME, STORY_WAVE_COUNT, LEVEL_CAP, ENDLESS_BOSS_INTERVAL } from '../game/constants';
 import type { Game } from '../game/Game';
-import type { AttrId } from '../game/types';
+import type { AttrId, CooldownIndicator } from '../game/types';
 import { drawHeroPortrait } from '../game/render/heroArt';
 import { icon, formatScore, formatTime, touchControlsTemplate, type IconName } from './templates';
+
+const COOLDOWN_RADIUS = 18.5;
+const COOLDOWN_CIRCUMFERENCE = 2 * Math.PI * COOLDOWN_RADIUS;
 
 function hudMarkup(): string {
   return `
@@ -71,6 +74,7 @@ function hudMarkup(): string {
         <div class="hud-artifacts" data-hud="artifacts"></div>
       </div>
       <div class="hud-center-bottom">
+        <div class="hud-cooldowns" data-hud="cooldowns" aria-label="Перезарядка способностей" hidden></div>
         <div class="dash-pill" data-hud="dash-wrap">
           <span class="dash-glyph">»</span>
           <span class="dash-label" data-hud="dash-text">Рывок готов</span>
@@ -96,12 +100,15 @@ export class HudController {
   private lastAbilitySig = '';
   private lastArtifactSig = '';
   private lastDashSig = '';
+  private lastCooldownSig = '';
+  private cooldownEls = new Map<string, HTMLElement>();
   private readonly hpBar: HTMLElement;
   private readonly xpBar: HTMLElement;
   private readonly waveNameEl: HTMLElement;
   private readonly bossWrap: HTMLElement;
   private readonly bossFill: HTMLElement;
   private readonly bossPhase: HTMLElement;
+  private readonly cooldownWrap: HTMLElement;
   private lastSlow: boolean | null = null;
 
   constructor(
@@ -123,6 +130,7 @@ export class HudController {
     this.bossWrap = this.els['boss-wrap'];
     this.bossFill = this.els['boss-fill'];
     this.bossPhase = this.els['boss-phase'];
+    this.cooldownWrap = this.els['cooldowns'];
 
     this.els['hero-name'].textContent = game.hero.name;
     const elemBadge = game.hero.element === 'physical' ? 'Физ.' : game.hero.elementName;
@@ -169,7 +177,9 @@ export class HudController {
 
     // Волна, таймер, босс
     const st = g.waveStatus;
-    const boss = g.boss;
+    // Защита от «призраков»: мёртвый босс/минибосс не должен показываться в полосе с 0 HP
+    const boss = g.boss && g.boss.hp > 0 ? g.boss : null;
+    const miniboss = g.miniboss && g.miniboss.hp > 0 ? g.miniboss : null;
     const story = g.mode === 'story';
     if (story) {
       const inFinale = !!boss || g.bossSpawned || g.waveIndex >= STORY_WAVE_COUNT;
@@ -199,7 +209,7 @@ export class HudController {
       }
     }
 
-    const shownBoss = boss ?? g.miniboss;
+    const shownBoss = boss ?? miniboss;
     if (shownBoss) {
       this.bossWrap.hidden = false;
       this.bossWrap.classList.toggle('is-miniboss', !boss);
@@ -243,6 +253,9 @@ export class HudController {
       this.renderArtifacts(p.artifacts);
     }
 
+    // Кружки перезарядки способностей и артефактов
+    this.updateCooldowns();
+
     // Рывок
     const stunnedLeft = p.stunUntil > g.time ? p.stunUntil - g.time : 0;
     const dashSig = `${p.dashCharges}|${p.maxDashCharges}|${p.dashCharges < p.maxDashCharges ? Math.ceil(p.dashRecharge * 10) : 0}|${Math.ceil(stunnedLeft * 10)}`;
@@ -259,6 +272,62 @@ export class HudController {
             : `Рывок через ${Math.max(0, p.dashRecharge).toFixed(1)} с`;
       this.els['dash-pips'].innerHTML = Array.from({ length: p.maxDashCharges }, (_, i) => `<i class="${i < p.dashCharges ? 'is-on' : ''}"></i>`).join('');
     }
+  }
+
+  private updateCooldowns(): void {
+    const items = this.game.getCooldownIndicators();
+    const sig = items.map((item) => `${item.id}:${item.color}`).join('|');
+    if (sig !== this.lastCooldownSig) {
+      this.lastCooldownSig = sig;
+      this.renderCooldowns(items);
+    }
+    for (const item of items) {
+      const el = this.cooldownEls.get(item.id);
+      if (!el) continue;
+      const remaining = Math.max(0, Math.min(item.total, item.remaining));
+      const fillRatio = item.total > 0 ? remaining / item.total : 0;
+      const ring = el.querySelector<SVGCircleElement>('.cooldown-ring-fill');
+      if (ring) {
+        ring.style.strokeDasharray = `${COOLDOWN_CIRCUMFERENCE}`;
+        ring.style.strokeDashoffset = `${COOLDOWN_CIRCUMFERENCE * fillRatio}`;
+      }
+      el.classList.toggle('is-ready', item.ready);
+      el.classList.toggle('is-cooling', !item.ready);
+      const text = item.ready ? '' : remaining >= 10 ? String(Math.ceil(remaining)) : remaining.toFixed(1);
+      const textEl = el.querySelector<HTMLElement>('.cooldown-text');
+      if (textEl && textEl.textContent !== text) textEl.textContent = text;
+      const title = item.ready ? `${item.name} — готово` : `${item.name} — перезарядка ${remaining.toFixed(1)} с`;
+      if (el.title !== title) el.title = title;
+      el.setAttribute('aria-label', title);
+      el.dataset.cooldownState = item.ready ? 'ready' : 'cooling';
+    }
+  }
+
+  private renderCooldowns(items: CooldownIndicator[]): void {
+    this.cooldownEls.clear();
+    if (items.length === 0) {
+      this.cooldownWrap.hidden = true;
+      this.cooldownWrap.innerHTML = '';
+      return;
+    }
+    this.cooldownWrap.hidden = false;
+    this.cooldownWrap.innerHTML = items
+      .map(
+        (item) => `
+        <div class="cooldown-chip" data-cooldown-id="${item.id}" data-cooldown-kind="${item.kind}" style="--cd-color:${item.color}">
+          <svg class="cooldown-ring" viewBox="0 0 44 44" aria-hidden="true">
+            <circle class="cooldown-ring-track" cx="22" cy="22" r="${COOLDOWN_RADIUS}"></circle>
+            <circle class="cooldown-ring-fill" cx="22" cy="22" r="${COOLDOWN_RADIUS}"></circle>
+          </svg>
+          <span class="cooldown-disc">${item.icon}</span>
+          <span class="cooldown-text" aria-hidden="true"></span>
+        </div>`,
+      )
+      .join('');
+    this.cooldownWrap.querySelectorAll<HTMLElement>('.cooldown-chip').forEach((el) => {
+      const id = el.dataset.cooldownId;
+      if (id) this.cooldownEls.set(id, el);
+    });
   }
 
   private renderAttrs(attrs: Record<AttrId, number>): void {
