@@ -276,6 +276,20 @@ export interface SupportPulseSpec {
   label: string;
 }
 
+/** Данные для кружка перезарядки способности/артефакта в HUD. */
+export interface CooldownIndicator {
+  id: string;
+  kind: 'ability' | 'artifact';
+  name: string;
+  icon: string;
+  color: string;
+  /** Оставшееся время перезарядки, с (0 — готово) */
+  remaining: number;
+  /** Полная длительность перезарядки, с */
+  total: number;
+  ready: boolean;
+}
+
 export interface DerivedStats {
   maxHp: number;
   damageMult: number;

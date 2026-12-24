@@ -39,11 +39,13 @@ import {
 import { angleDiff, clamp, lerp, RNG } from './rng';
 import { drawEnemyArt } from './render/enemyArt';
 import { deriveStats, getNewlyUnlockedAbilities, getUnlockedAbilityIds, rollLevelUpChoices, xpRequired, allAttrsMaxed } from './upgrades';
+import { HERO_ABILITY_MAP } from './heroAbilities';
 import type { ArtifactId, BonePile, ElementId } from './types';
 import type {
   AnyEnemyKind,
   AttrId,
   BossSpawnPayload,
+  CooldownIndicator,
   DelayedBlast,
   DerivedStats,
   Enemy,
@@ -590,6 +592,14 @@ export class Game {
     // Убираем мёртвых врагов
     if (this.enemies.some((e) => e.hp <= 0)) {
       this.enemies = this.enemies.filter((e) => e.hp > 0);
+    }
+    // Инвариант: ссылки на босса/минибосса не должны переживать свою цель.
+    // Иначе HUD показывает полосу с 0 HP, а планировщик навсегда блокирует следующих минибоссов.
+    if (this.miniboss && (this.miniboss.hp <= 0 || !this.enemies.includes(this.miniboss))) {
+      this.miniboss = null;
+    }
+    if (this.boss && (this.boss.hp <= 0 || !this.enemies.includes(this.boss))) {
+      this.boss = null;
     }
     this.resolveSeparation();
 
@@ -1987,6 +1997,109 @@ export class Game {
     return artifactPotency(this.player.attrs.luck, this.player.artifacts);
   }
 
+  /**
+   * Активные перезарядки способностей и артефактов для кружков в нижней части HUD.
+   * Показываем только то, что реально имеет периодическую перезарядку:
+   * периодические атаки/новы, поддерживающие импульсы, «Ледяные чётки» и «Пламенное сердце».
+   */
+  getCooldownIndicators(): CooldownIndicator[] {
+    const p = this.player;
+    const stats = this.stats;
+    if (!p || !stats) return [];
+    const items: CooldownIndicator[] = [];
+    const add = (
+      id: string,
+      kind: CooldownIndicator['kind'],
+      name: string,
+      icon: string,
+      color: string,
+      remainingRaw: number,
+      total: number,
+      readyWhenRemainingAtMost = 0,
+    ): void => {
+      const safeTotal = Math.max(0.1, total);
+      const ready = remainingRaw <= readyWhenRemainingAtMost + 1e-4;
+      items.push({
+        id,
+        kind,
+        name,
+        icon,
+        color,
+        remaining: ready ? 0 : clamp(remainingRaw, 0, safeTotal),
+        total: safeTotal,
+        ready,
+      });
+    };
+
+    // Периодическая атака (Магия 6): звёздопад / бомбардировка / комета / метеор
+    if (stats.periodicStrike) {
+      const strike = stats.periodicStrike;
+      const ability = HERO_ABILITY_MAP[`${this.hero.id}:arcana:6`];
+      // Без цели таймер опрашивает поле каждые 0.25 с — это состояние «готово», а не перезарядка.
+      add(
+        `${this.hero.id}:arcana:6`,
+        'ability',
+        ability?.name ?? 'Периодическая атака',
+        ability?.icon ?? '☄',
+        strike.color,
+        p.starfallTimer,
+        strike.interval,
+        0.25,
+      );
+    }
+
+    // Периодическая нова (Магия 10 или геройский вой Клыка)
+    if (stats.periodicNova) {
+      const nova = stats.periodicNova;
+      const isHowl = nova.kind === 'howl' || nova.kind === 'blood_moon';
+      const abilityId = nova.kind === 'howl' ? `${this.hero.id}:arcana:6` : `${this.hero.id}:arcana:10`;
+      const ability = HERO_ABILITY_MAP[abilityId];
+      // Уроняющие новы без целей тоже опрашивают поле коротким таймером (0.3 с).
+      add(
+        abilityId,
+        'ability',
+        ability?.name ?? 'Периодическая нова',
+        ability?.icon ?? '✺',
+        nova.color,
+        p.eclipseTimer,
+        nova.interval,
+        isHowl ? 0 : 0.3,
+      );
+    }
+
+    // Поддерживающие импульсы: щиты, сброс, волны, подарки, ускорение, джекпоты
+    for (const pulse of stats.supportPulses) {
+      const ability = HERO_ABILITY_MAP[pulse.id];
+      const initial = p.pulseTimers[pulse.id];
+      const remaining = initial === undefined ? Math.min(0.6, pulse.interval) : initial;
+      add(
+        pulse.id,
+        'ability',
+        ability?.name ?? pulse.label,
+        ability?.icon ?? '✦',
+        pulse.color,
+        remaining,
+        pulse.interval,
+      );
+    }
+
+    // Артефакт «Ледяные чётки»: периодическая волна каждые 6.5 с
+    if (stats.frostBeads) {
+      const art = getArtifact('frost_beads');
+      // Вне боя таймер опрашивает врагов каждые 0.35 с — это готовность.
+      add('artifact:frost_beads', 'artifact', art.name, art.icon, art.color, p.frostBeadsTimer, 6.5, 0.35);
+    }
+
+    // Артефакт «Пламенное сердце»: перезарядка 5 с после срабатывания
+    if (stats.flameHeart) {
+      const art = getArtifact('flame_heart');
+      const remaining = Math.max(0, p.flameHeartReadyAt - this.time);
+      add('artifact:flame_heart', 'artifact', art.name, art.icon, art.color, remaining, 5);
+    }
+
+    return items;
+  }
+
   /** Выдаёт артефакт герою, пересчитывает статы, играет спецэффекты и уведомляет UI. */
   grantArtifact(id: ArtifactId, source: 'level' | 'miniboss' | 'overflow' = 'level'): boolean {
     const p = this.player;
@@ -2750,7 +2863,9 @@ export class Game {
     this.bossName = BOSS_DEF.name;
     // Финальный босс не делит арену с минибоссом: если тот ещё жив, тьма поглощает его
     if (this.miniboss) {
-      this.miniboss.hp = 0;
+      const devoured = this.miniboss;
+      devoured.hp = 0;
+      this.enemies = this.enemies.filter((e) => e !== devoured);
       this.miniboss = null;
     }
     const pos = this.bossSpawnPoint();
@@ -2959,19 +3074,26 @@ export class Game {
       this.player.hp = Math.min(this.stats.maxHp, this.player.hp + 15);
       // Расчищаем часть поля, чтобы дать передышку
       for (const e of [...this.enemies]) {
-        if (!e.isBoss && e.hp > 0) {
+        if (e.isBoss || e.hp <= 0) continue;
+        if (e.isMiniboss) {
+          // Минибосс в зоне расчистки должен умереть по-настоящему: с реликвией,
+          // опытом и очисткой ссылки this.miniboss. Иначе его «призрак» с 0 HP
+          // навсегда застрянет в bossbar и заблокирует появление следующих минибоссов.
           e.hp = 0;
-          this.fx.burst(e.x, e.y, 8, {
-            colors: [getEnemyDef(e.kind).color, '#ffe27a', '#ffffff'],
-            speedMin: 50,
-            speedMax: 200,
-            sizeMin: 3,
-            sizeMax: 6,
-            lifeMin: 0.25,
-            lifeMax: 0.5,
-            shape: 'dot',
-          });
+          this.onEnemyKilled(e, { source: 'ability' });
+          continue;
         }
+        e.hp = 0;
+        this.fx.burst(e.x, e.y, 8, {
+          colors: [getEnemyDef(e.kind).color, '#ffe27a', '#ffffff'],
+          speedMin: 50,
+          speedMax: 200,
+          sizeMin: 3,
+          sizeMax: 6,
+          lifeMin: 0.25,
+          lifeMax: 0.5,
+          shape: 'dot',
+        });
       }
       this.projectiles = this.projectiles.filter((pr) => pr.team === 'player');
       this.blasts = [];
