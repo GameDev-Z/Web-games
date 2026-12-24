@@ -158,10 +158,10 @@ describe('hero-specific abilities: 105 unique abilities (21 per hero)', () => {
     expect(getHeroAbilityAt('molfar', 'arcana', 6)?.name).toBe('Метеор');
     expect(getHeroAbilityAt('iskra', 'arcana', 6)?.name).toBe('Звездопад');
     // Способности поддержки для новых атрибутов
-    expect(getHeroAbilityAt('iskra', 'element', 3)?.name).toBe('Тлеющий заряд');
-    expect(getHeroAbilityAt('bum', 'element', 6)?.name).toBe('Ядовитый дым');
+    expect(getHeroAbilityAt('iskra', 'element', 3)?.name).toBe('Искра стихии');
+    expect(getHeroAbilityAt('bum', 'element', 6)?.name).toBe('Двойной фитиль');
     expect(getHeroAbilityAt('vyuga', 'element', 6)?.name).toBe('Морозная завеса');
-    expect(getHeroAbilityAt('klyk', 'element', 3)?.name).toBe('Волчья слюна');
+    expect(getHeroAbilityAt('klyk', 'element', 3)?.name).toBe('Клык стихии');
     expect(getHeroAbilityAt('molfar', 'element', 10)?.name).toBe('Грозовая клетка');
     expect(getHeroAbilityAt('iskra', 'resilience', 3)?.name).toBe('Искровой щит');
     expect(getHeroAbilityAt('bum', 'luck', 10)?.name).toBe('Бочка удачи');
@@ -203,7 +203,7 @@ describe('hero-specific abilities: 105 unique abilities (21 per hero)', () => {
     expect(getNextHeroAbility('iskra', 'power', 5)?.ability.name).toBe('Двойная вспышка');
     expect(getNextHeroAbility('iskra', 'power', 10)).toBeNull();
     expect(getNextHeroAbility('klyk', 'arcana', 5)?.ability.name).toBe('Лунный вой');
-    expect(getNextHeroAbility('iskra', 'element', 2)?.ability.name).toBe('Тлеющий заряд');
+    expect(getNextHeroAbility('iskra', 'element', 2)?.ability.name).toBe('Искра стихии');
     const next = describeNextThreshold('bum', 'agility', 5);
     expect(next?.threshold).toBe(6);
     expect(next?.ability.id).toBe('bum:agility:6');
@@ -250,7 +250,7 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     expect(vyuga.elementMult.fire).toBeCloseTo(1);
     // Пассивки и артефактные поля на месте
     expect(deriveStats(HEROES.klyk, baseAttrs()).lifesteal).toBeCloseTo(0.1);
-    expect(deriveStats(HEROES.bum, baseAttrs()).damageTakenMult).toBeCloseTo(0.82);
+    expect(deriveStats(HEROES.bum, baseAttrs()).damageTakenMult).toBeCloseTo(0.88);
   });
 
   it('applies per-point scaling for power, agility, vitality, arcana and new attributes', () => {
@@ -287,7 +287,7 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
       const v6 = deriveStats(hero, attrs(1, 1, 6, 1));
       expect(v6.aura).not.toBeNull();
       expect(v6.aura!.dps).toBeGreaterThan(10);
-      expect(v6.damageTakenMult).toBeCloseTo((hero.id === 'bum' ? 0.82 : 1) * 0.85);
+      expect(v6.damageTakenMult).toBeCloseTo((hero.id === 'bum' ? 0.88 : 1) * 0.85);
       const v10 = deriveStats(hero, attrs(1, 1, 10, 1));
       expect(v10.phoenix).toBe(true);
       expect(v10.maxHp).toBe(Math.round((hero.baseHp + 90) * 1.25));
@@ -409,25 +409,31 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     expect(new Set(auras.map((a) => a.color)).size).toBeGreaterThanOrEqual(4);
   });
 
-  it('non-mages start with physical weapons and unlock elemental infusions via Element thresholds', () => {
-    const iskra3 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 3));
-    expect(iskra3.weaponInfusions).toEqual(['fire']);
-    const iskra6 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 6));
-    expect(iskra6.weaponInfusions).toEqual(['fire', 'poison']);
-    const iskra10 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 10));
-    expect(iskra10.weaponInfusions).toEqual(['fire', 'poison', 'storm']);
+  it('non-mages start with physical weapons and choose their own elemental infusions on Element thresholds', () => {
+    // Без выбора игрока инфузии не появляются автоматически
+    expect(deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 3)).weaponInfusions).toEqual([]);
+
+    const iskra3 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 3), [], { 3: 'frost' });
+    expect(iskra3.weaponInfusions).toEqual(['frost']);
+    const iskra6 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 6), [], { 3: 'frost', 6: 'fire' });
+    expect(iskra6.weaponInfusions).toEqual(['frost', 'fire']);
+    const iskra10 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 10), [], { 3: 'frost', 6: 'fire', 10: 'storm' });
+    expect(iskra10.weaponInfusions).toEqual(['frost', 'fire', 'storm']);
     expect(iskra10.statusDurationBonus).toBeCloseTo(0.3);
 
-    const bum6 = deriveStats(HEROES.bum, attrs(1, 1, 1, 1, 6));
-    expect(bum6.weaponInfusions).toEqual(['fire', 'poison']);
-    const bum10 = deriveStats(HEROES.bum, attrs(1, 1, 1, 1, 10));
-    expect(bum10.weaponInfusions).toEqual(['fire', 'poison', 'storm']);
+    const bum6 = deriveStats(HEROES.bum, attrs(1, 1, 1, 1, 6), [], { 3: 'poison', 6: 'storm' });
+    expect(bum6.weaponInfusions).toEqual(['poison', 'storm']);
+    const bum10 = deriveStats(HEROES.bum, attrs(1, 1, 1, 1, 10), [], { 3: 'poison', 6: 'storm', 10: 'fire' });
+    expect(bum10.weaponInfusions).toEqual(['poison', 'storm', 'fire']);
     expect(bum10.bombStunDuration).toBeCloseTo(0.35);
 
-    const klyk10 = deriveStats(HEROES.klyk, attrs(1, 1, 1, 1, 10));
-    expect(klyk10.weaponInfusions).toEqual(['poison', 'frost', 'storm']);
-    expect(klyk10.weaponStunChance).toBeCloseTo(0.2);
-    expect(klyk10.weaponStunDuration).toBeCloseTo(0.45);
+    const klyk10 = deriveStats(HEROES.klyk, attrs(1, 1, 1, 1, 10), [], { 3: 'fire', 6: 'forge' as never });
+    // Некорректный id не добавляется, а корректные выборы работают
+    expect(klyk10.weaponInfusions).toEqual(['fire']);
+    const klykValid = deriveStats(HEROES.klyk, attrs(1, 1, 1, 1, 10), [], { 3: 'fire', 6: 'frost', 10: 'storm' });
+    expect(klykValid.weaponInfusions).toEqual(['fire', 'frost', 'storm']);
+    expect(klykValid.weaponStunChance).toBeCloseTo(0.2);
+    expect(klykValid.weaponStunDuration).toBeCloseTo(0.45);
   });
 
   it('mages get support/control Element abilities instead of infusions', () => {

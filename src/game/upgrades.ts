@@ -1,4 +1,4 @@
-import { ATTR_IDS, ATTR_MAX, ATTR_MIN } from './constants';
+import { ATTR_IDS, ATTR_MAX, ATTR_MIN, ELEMENT_IDS } from './constants';
 import {
   getHeroThresholdStatus,
   getNewlyUnlockedHeroAbilities,
@@ -157,7 +157,12 @@ export function cloneAttrs(attrs: Record<AttrId, number>): Record<AttrId, number
  * Считает все характеристики героя с учётом атрибутов, уникальных пороговых
  * способностей и (в будущем) артефактов.
  */
-export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifacts: readonly ArtifactId[] = []): DerivedStats {
+export function deriveStats(
+  hero: HeroDef,
+  attrs: Record<AttrId, number>,
+  artifacts: readonly ArtifactId[] = [],
+  infusionChoices: Partial<Record<number, ElementId>> = {},
+): DerivedStats {
   const p = attrs.power;
   const a = attrs.agility;
   const v = attrs.vitality;
@@ -194,7 +199,7 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
     xpMult: 1 + 0.02 * (ar - 1),
     abilityMult: 1 + 0.05 * (ar - 1),
     regen: 0.1 + 0.12 * (v - 1),
-    damageTakenMult: (hero.id === 'bum' ? 0.82 : 1) * (1 - 0.01 * (res - 1)),
+    damageTakenMult: (hero.id === 'bum' ? 0.88 : 1) * (1 - 0.01 * (res - 1)),
     elementResist: 0.022 * (res - 1),
     elementMult,
     weaponInfusions: [],
@@ -252,7 +257,7 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
   };
 
   const addInfusion = (elementId: ElementId): void => {
-    if (elementId !== 'physical' && !stats.weaponInfusions.includes(elementId)) {
+    if ((ELEMENT_IDS as readonly string[]).includes(elementId) && !stats.weaponInfusions.includes(elementId)) {
       stats.weaponInfusions.push(elementId);
     }
   };
@@ -316,11 +321,11 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
       if (ar >= 10) {
         stats.periodicNova = { interval: 9, radius: 420, damage: 46, element: 'fire', color: '#ff8a3d', kind: 'fire' };
       }
-      // Стихия — стихийные части оружия
-      if (el >= 3) addInfusion('fire');
-      if (el >= 6) addInfusion('poison');
+      // Стихия — игрок сам выбирает стихийные части оружия на порогах 3/6/10
+      if (el >= 3 && infusionChoices[3]) addInfusion(infusionChoices[3]);
+      if (el >= 6 && infusionChoices[6]) addInfusion(infusionChoices[6]);
       if (el >= 10) {
-        addInfusion('storm');
+        if (infusionChoices[10]) addInfusion(infusionChoices[10]);
         stats.statusDurationBonus += 0.3;
       }
       // Стойкость — щиты и защита от статусов
@@ -372,11 +377,11 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
       if (ar >= 10) {
         stats.periodicNova = { interval: 9, radius: 420, damage: 52, element: 'fire', color: '#ff8a3d', kind: 'fire' };
       }
-      // Стихия — стихийные части бомб
-      if (el >= 3) addInfusion('fire');
-      if (el >= 6) addInfusion('poison');
+      // Стихия — игрок сам выбирает стихийные части бомб на порогах 3/6/10
+      if (el >= 3 && infusionChoices[3]) addInfusion(infusionChoices[3]);
+      if (el >= 6 && infusionChoices[6]) addInfusion(infusionChoices[6]);
       if (el >= 10) {
-        addInfusion('storm');
+        if (infusionChoices[10]) addInfusion(infusionChoices[10]);
         stats.bombStunDuration = Math.max(stats.bombStunDuration, 0.35);
       }
       // Стойкость — щиты и защита от статусов
@@ -528,11 +533,11 @@ export function deriveStats(hero: HeroDef, attrs: Record<AttrId, number>, artifa
           stunDuration: 0.9,
         };
       }
-      // Стихия — стихийные части серпа
-      if (el >= 3) addInfusion('poison');
-      if (el >= 6) addInfusion('frost');
+      // Стихия — игрок сам выбирает стихийные части серпа на порогах 3/6/10
+      if (el >= 3 && infusionChoices[3]) addInfusion(infusionChoices[3]);
+      if (el >= 6 && infusionChoices[6]) addInfusion(infusionChoices[6]);
       if (el >= 10) {
-        addInfusion('storm');
+        if (infusionChoices[10]) addInfusion(infusionChoices[10]);
         stats.weaponStunChance = Math.max(stats.weaponStunChance, 0.2);
         stats.weaponStunDuration = Math.max(stats.weaponStunDuration, 0.45);
       }

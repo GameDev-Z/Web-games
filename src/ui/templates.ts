@@ -13,6 +13,7 @@ import type {
   EnemyDef,
   HeroDef,
   HeroId,
+  InfusionChoicePayload,
   ModeId,
   RunStats,
 } from '../game/types';
@@ -566,6 +567,33 @@ function levelUpCard(heroId: HeroId, id: AttrId, index: number, value: number): 
         }
       </div>
     </button>`;
+}
+
+export function infusionChoiceTemplate(p: InfusionChoicePayload): string {
+  const cards = p.choices
+    .map((element, index) => {
+      const el = ELEMENTS[element];
+      return `<button class="infusion-card" style="--elem-color:${el.color}" data-action="pick-infusion" data-element="${element}" aria-label="${el.name}: ${el.effect}">
+        <span class="infusion-key">${index + 1}</span>
+        <span class="infusion-icon">${el.icon}</span>
+        <strong>${el.name}</strong>
+        <span class="infusion-effect">${el.effect}</span>
+        <small>+30% урона стихией</small>
+      </button>`;
+    })
+    .join('');
+  return `
+    <div class="modal-backdrop modal-backdrop--levelup">
+      <div class="modal infusion-modal" role="dialog" aria-modal="true" aria-label="Выбор стихийной части оружия">
+        <div class="levelup-badge">${icon('star')} Стихия ${p.threshold} · ${p.ability.name}</div>
+        <div class="levelup-head">
+          <h2>Выбери стихийную часть оружия</h2>
+          <p>${p.ability.description}</p>
+        </div>
+        <div class="infusion-cards infusion-cards--${p.choices.length}">${cards}</div>
+        <div class="levelup-foot">Нажми ${p.choices.map((_, i) => i + 1).join(' / ')} или кликни по карточке. Выбор окончательный.</div>
+      </div>
+    </div>`;
 }
 
 export interface PauseParams {

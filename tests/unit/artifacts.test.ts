@@ -254,7 +254,7 @@ describe('artifact effects in derived stats', () => {
     expect(tank.elementResist).toBeGreaterThan(0.3);
     expect(tank.elementResist).toBeLessThanOrEqual(0.7);
     // Броня: 9% от Стойкости 10 + 5% от зеркального щита (с учётом силы артефактов)
-    expect(tank.damageTakenMult).toBeLessThan(0.82 * 0.91);
+    expect(tank.damageTakenMult).toBeLessThan(0.88 * 0.91);
     expect(tank.damageTakenMult).toBeGreaterThan(0.6);
   });
 });
