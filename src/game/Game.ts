@@ -3,6 +3,7 @@ import {
   ARENA_CY,
   ATTR_MAX,
   COLORS,
+  ELEMENT_IDS,
   ELEMENTS,
   ENDLESS_BOSS_INTERVAL,
   FIXED_DT,
@@ -54,6 +55,7 @@ import type {
   GameState,
   HeroDef,
   HeroId,
+  IceClone,
   LevelUpPayload,
   MiniBossKind,
   ModeId,
@@ -183,6 +185,9 @@ export class Game {
   minibossCount = 0;
   nextMinibossTime = MINIBOSS_INTERVAL;
   levelUpChoices: AttrId[] = [];
+  /** Доступные стихии в открытом окне выбора стихийной части оружия */
+  infusionOffer: ElementId[] = [];
+  private pendingInfusionThreshold: number | null = null;
   /** Три артефакта, предложенные на выбор (пусто, если выбора нет) */
   artifactOffer: ArtifactId[] = [];
   /** Остаток рероллов карточек артефактов: 3 в сюжете, в бесконечном +1 каждые 2 минуты */
@@ -197,6 +202,8 @@ export class Game {
   enemies: Enemy[] = [];
   boss: Enemy | null = null;
   projectiles: Projectile[] = [];
+  /** Ледяные копии Вьюги, оставленные рывком */
+  iceClones: IceClone[] = [];
   pickups: Pickup[] = [];
   hazards: Hazard[] = [];
   blasts: DelayedBlast[] = [];
@@ -354,6 +361,7 @@ export class Game {
     this.hero = hero;
     this.mode = options.mode;
     this.stats = stats;
+    this.dashCooldownBase = hero.dashCooldown ?? 2.2;
     this.time = 0;
     this.kills = 0;
     this.damageDealt = 0;
@@ -372,6 +380,8 @@ export class Game {
     this.pendingSpawnKind = null;
     this.bossName = 'Пожиратель Сумрака';
     this.levelUpChoices = [];
+    this.infusionOffer = [];
+    this.pendingInfusionThreshold = null;
     this.artifactOffer = [];
     this.rerollsLeft = 3;
     this.nextEndlessRerollTime = 120;
@@ -379,6 +389,7 @@ export class Game {
     this.artifactOfferSource = 'level';
     this.enemies = [];
     this.projectiles = [];
+    this.iceClones = [];
     this.pickups = [];
     this.hazards = [];
     this.blasts = [];
@@ -436,6 +447,7 @@ export class Game {
       pickupFlash: 0,
       castFlash: 0,
       artifacts: [],
+      infusionChoices: {},
       secondHeartUsed: false,
       flameHeartReadyAt: 0,
       frostBeadsTimer: 3.0,
@@ -505,7 +517,7 @@ export class Game {
     const prevAbilities = new Set(getUnlockedAbilityIds(this.hero.id, p.attrs));
     const oldValue = p.attrs[attr];
     p.attrs = { ...p.attrs, [attr]: oldValue + 1 };
-    const nextStats = deriveStats(this.hero, p.attrs, p.artifacts);
+    const nextStats = deriveStats(this.hero, p.attrs, p.artifacts, p.infusionChoices);
     const hpGain = nextStats.maxHp - prevStats.maxHp;
     if (hpGain > 0) p.hp += hpGain;
     p.hp = clamp(p.hp, 1, nextStats.maxHp);
@@ -517,6 +529,18 @@ export class Game {
     const newly = getNewlyUnlockedAbilities(this.hero.id, attr, oldValue, oldValue + 1);
     for (const ability of newly) {
       if (prevAbilities.has(ability.id)) continue;
+      // Физические герои на порогах Стихии выбирают стихийную часть оружия в отдельном окне
+      if (attr === 'element' && (this.hero.id === 'iskra' || this.hero.id === 'bum' || this.hero.id === 'klyk')) {
+        this.pendingInfusionThreshold = ability.threshold;
+        this.infusionOffer = ELEMENT_IDS.filter((el) => !Object.values(p.infusionChoices).includes(el));
+        this.setState('infusion');
+        this.emit('infusionChoice', {
+          threshold: ability.threshold,
+          ability,
+          choices: [...this.infusionOffer],
+        });
+        return;
+      }
       // Мгновенные эффекты при открытии порога
       if (ability.attr === 'vitality' && ability.threshold === 3) {
         p.hp = Math.min(nextStats.maxHp, p.hp + nextStats.maxHp * 0.25);
@@ -536,7 +560,58 @@ export class Game {
       this.emit('ability', { ability });
     }
     if (newly.length > 0) this.sfx('ability');
+    this.completeLevelUpStep();
+  }
 
+  /** Применяет выбранную игроком стихийную часть оружия после окна выбора. */
+  chooseInfusion(element: ElementId): void {
+    if (this.state !== 'infusion') return;
+    const threshold = this.pendingInfusionThreshold;
+    if (threshold === null) return;
+    if (!this.infusionOffer.includes(element)) return;
+    const p = this.player;
+    p.infusionChoices = { ...p.infusionChoices, [threshold]: element };
+    const prevStats = this.stats;
+    const nextStats = deriveStats(this.hero, p.attrs, p.artifacts, p.infusionChoices);
+    const hpGain = nextStats.maxHp - prevStats.maxHp;
+    if (hpGain > 0) p.hp += hpGain;
+    p.hp = clamp(p.hp, 1, nextStats.maxHp);
+    this.stats = nextStats;
+    p.maxDashCharges = nextStats.dashCharges;
+    p.dashCharges = Math.min(Math.max(p.dashCharges, 0), p.maxDashCharges);
+
+    const ability = HERO_ABILITY_MAP[`${this.hero.id}:element:${threshold}`];
+    if (ability) {
+      const resolved = {
+        ...ability,
+        description: `${ability.description} Выбрано: ${ELEMENTS[element].name}.`,
+      };
+      this.pushLog(`Способность открыта: ${ability.name} (${ELEMENTS[element].name})`);
+      this.emit('ability', { ability: resolved });
+    }
+    const color = ELEMENTS[element].color;
+    this.fx.ring(p.x, p.y, 120, 0.55, color, 8);
+    this.fx.burst(p.x, p.y, 18, {
+      colors: [color, '#ffffff', '#ffe27a'],
+      speedMin: 60,
+      speedMax: 220,
+      sizeMin: 3,
+      sizeMax: 7,
+      lifeMin: 0.3,
+      lifeMax: 0.6,
+      shape: 'star',
+    });
+    this.sfx('ability');
+    const resolvedThreshold = threshold;
+    this.pendingInfusionThreshold = null;
+    this.infusionOffer = [];
+    this.emit('infusionResolved', { threshold: resolvedThreshold, element });
+    this.completeLevelUpStep();
+  }
+
+  /** Завершает шаг выбора атрибута: следующие уровни, очередь артефактов или возврат в бой. */
+  private completeLevelUpStep(): void {
+    const p = this.player;
     p.pendingLevelUps = Math.max(0, p.pendingLevelUps - 1);
     if (p.pendingLevelUps > 0) {
       this.openLevelUp();
@@ -582,6 +657,7 @@ export class Game {
     this.updateSupport(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
+    this.updateIceClones(dt);
     this.updateBlasts(dt);
     this.updateHazards(dt);
     this.updateBonePiles(dt);
@@ -758,6 +834,8 @@ export class Game {
     if (p.dashRecharge <= 0) {
       p.dashRecharge = this.dashCooldownBase * stats.dashCooldownMult;
     }
+    // Вьюга оставляет на месте рывка ледяную копию, отвлекающую врагов
+    if (this.hero.id === 'vyuga') this.spawnIceClone(p.x, p.y);
     p.invuln = Math.max(p.invuln, 0.3);
     this.sfx('dash');
     this.fx.ring(p.x, p.y, 52, 0.28, this.hero.colors.accent, 5);
@@ -802,6 +880,100 @@ export class Game {
       });
       this.fx.ring(endX, endY, radius, 0.35, color, 5);
     }
+  }
+
+  private spawnIceClone(x: number, y: number): void {
+    const stats = this.stats;
+    const clone: IceClone = {
+      id: this.nextId++,
+      x,
+      y,
+      radius: 22,
+      life: 2.0,
+      maxLife: 2.0,
+      damage: this.hero.attackDamage * stats.damageMult,
+      tauntRadius: 300,
+    };
+    this.iceClones.push(clone);
+    this.fx.ring(x, y, 58, 0.36, '#8fe0ff', 5, false, 10);
+    this.fx.burst(x, y, 12, {
+      colors: ['#8fe0ff', '#c9f5ff', '#ffffff'],
+      speedMin: 35,
+      speedMax: 140,
+      sizeMin: 3,
+      sizeMax: 6,
+      lifeMin: 0.2,
+      lifeMax: 0.45,
+      shape: 'star',
+    });
+  }
+
+  private explodeIceClone(clone: IceClone): void {
+    const stats = this.stats;
+    const radius = 130 * Math.sqrt(stats.areaMult);
+    this.fx.ring(clone.x, clone.y, radius, 0.5, '#8fe0ff', 10, false, 22);
+    this.fx.ring(clone.x, clone.y, radius * 0.65, 0.35, '#ffffff', 5, false, 14);
+    this.fx.burst(clone.x, clone.y, 24, {
+      colors: ['#8fe0ff', '#c9f5ff', '#ffffff', '#b18cff'],
+      speedMin: 80,
+      speedMax: 300,
+      sizeMin: 3,
+      sizeMax: 8,
+      lifeMin: 0.3,
+      lifeMax: 0.65,
+      shape: 'star',
+    });
+    this.sfx('shoot_shard');
+    this.addShake(4, 0.2);
+    this.aoeDamageEnemies(clone.x, clone.y, radius, clone.damage, {
+      source: 'ability',
+      element: 'frost',
+      color: '#8fe0ff',
+      knockback: 90,
+      slowFactor: clamp(0.7 - stats.slowPower, 0.35, 0.9),
+      slowDuration: 1.4,
+    });
+  }
+
+  private updateIceClones(dt: number): void {
+    if (this.iceClones.length === 0) return;
+    const survivors: IceClone[] = [];
+    for (const clone of this.iceClones) {
+      clone.life -= dt;
+      let damaged = false;
+      // Копия притягивает внимание обычных врагов и минибоссов (босс игнорирует приманку)
+      for (const enemy of this.enemies) {
+        if (enemy.hp <= 0 || enemy.intangible || enemy.isBoss) continue;
+        const dx = clone.x - enemy.x;
+        const dy = clone.y - enemy.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        if (dist > clone.tauntRadius) continue;
+        const pull = enemy.isMiniboss ? 0.4 : 1;
+        enemy.x = clamp(enemy.x + (dx / dist) * enemy.speed * 1.15 * pull * dt, PLAY_MIN_X, PLAY_MAX_X);
+        enemy.y = clamp(enemy.y + (dy / dist) * enemy.speed * 1.15 * pull * dt, PLAY_MIN_Y, PLAY_MAX_Y);
+        if (Math.hypot(enemy.x - clone.x, enemy.y - clone.y) <= enemy.radius + clone.radius + 2) {
+          damaged = true;
+          break;
+        }
+      }
+      // Вражеский снаряд тоже разбивает копию
+      if (!damaged) {
+        for (const pr of this.projectiles) {
+          if (pr.team !== 'enemy' || pr.life <= 0) continue;
+          if (Math.hypot(pr.x - clone.x, pr.y - clone.y) <= pr.radius + clone.radius) {
+            pr.life = 0;
+            damaged = true;
+            break;
+          }
+        }
+      }
+      if (clone.life <= 0 || damaged) {
+        this.explodeIceClone(clone);
+      } else {
+        survivors.push(clone);
+      }
+    }
+    this.iceClones = survivors;
   }
 
   private attackRate(): number {
@@ -950,7 +1122,8 @@ export class Game {
             splashOnHit: false,
             seed: this.rng.angle(),
             source: 'weapon',
-            element: hero.element,
+            // Базовый урон бомб Бума — физический; стихии подключаются только частями оружия
+            element: 'physical',
             infusions: [...weaponInfusions],
             lob: { sx: p.x, sy: p.y - 6, tx, ty, t: 0, dur, arc: 110 },
           });
@@ -2167,7 +2340,7 @@ export class Game {
     if (p.artifacts.includes(id)) return false;
     p.artifacts.push(id);
     const prevStats = this.stats;
-    this.stats = deriveStats(this.hero, p.attrs, p.artifacts);
+    this.stats = deriveStats(this.hero, p.attrs, p.artifacts, p.infusionChoices);
     const hpDiff = this.stats.maxHp - prevStats.maxHp;
     if (hpDiff > 0) p.hp += hpDiff;
     if (id === 'giant_heart') p.hp += 25;
@@ -3444,7 +3617,7 @@ export class Game {
       // Взрыв!
       if (b.fromHero) {
         const color = b.color;
-        const element = b.element ?? 'fire';
+        const element = b.element ?? (b.source === 'bomb' ? 'physical' : 'fire');
         if (b.source === 'meteor') {
           this.fx.ring(b.x, b.y, b.radius, 0.45, color, 9);
           this.fx.ring(b.x, b.y, b.radius * 0.65, 0.3, '#fff4d6', 6);
@@ -3876,6 +4049,48 @@ export class Game {
     for (const pile of this.bonePiles) {
       if (this.isVisible(pile.x, pile.y, 80)) {
         drawables.push({ y: pile.y, draw: () => this.drawBonePile(ctx, pile, t) });
+      }
+    }
+    for (const clone of this.iceClones) {
+      if (this.isVisible(clone.x, clone.y, 130)) {
+        drawables.push({
+          y: clone.y,
+          draw: () => {
+            const remaining = Math.max(0, clone.life / clone.maxLife);
+            const pulse = 0.5 + Math.sin(t * 7) * 0.5;
+            ctx.save();
+            // Притягивающее кольцо-приманка
+            ctx.globalAlpha = 0.13 + pulse * 0.08;
+            fillCircle(ctx, clone.x, clone.y, clone.tauntRadius, '#8fe0ff');
+            ctx.globalAlpha = 0.55;
+            ctx.strokeStyle = '#c9f5ff';
+            ctx.lineWidth = 2.5;
+            ctx.setLineDash([7, 10]);
+            ctx.lineDashOffset = -t * 18;
+            ctx.beginPath();
+            ctx.arc(clone.x, clone.y, clone.tauntRadius * (0.55 + 0.45 * remaining), 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            // Сама ледяная копия
+            ctx.globalAlpha = 0.35 + remaining * 0.25;
+            fillCircle(ctx, clone.x, clone.y - 4, 28 + pulse * 2, '#8fe0ff', '#d7f7ff', 2.5);
+            ctx.globalAlpha = 0.78;
+            ctx.translate(clone.x, clone.y - 6);
+            drawHeroArt(ctx, 'vyuga', {
+              time: t * 0.7,
+              moving: false,
+              flip: 1,
+              attackFlash: 0,
+              hurtFlash: 0,
+              ghost: 0.45,
+            });
+            ctx.restore();
+            for (let i = 0; i < 3; i++) {
+              const a = t * 1.8 + (i / 3) * Math.PI * 2;
+              drawStar(ctx, clone.x + Math.cos(a) * 34, clone.y + Math.sin(a) * 22 - 4, 6, '#d7f7ff', COLORS.ink, 1.5, a);
+            }
+          },
+        });
       }
     }
     const p = this.player;
@@ -5058,10 +5273,11 @@ export class Game {
   }
 
   /** Только для тестов/симуляций: мгновенно задать атрибуты и пересчитать статы. */
-  debugApplyBuild(partial: Partial<Record<AttrId, number>>): void {
+  debugApplyBuild(partial: Partial<Record<AttrId, number>>, infusionChoices?: Partial<Record<number, ElementId>>): void {
     const p = this.player;
     p.attrs = { ...p.attrs, ...partial };
-    this.stats = deriveStats(this.hero, p.attrs, p.artifacts);
+    if (infusionChoices) p.infusionChoices = { ...infusionChoices };
+    this.stats = deriveStats(this.hero, p.attrs, p.artifacts, p.infusionChoices);
     p.hp = this.stats.maxHp;
     p.maxDashCharges = this.stats.dashCharges;
     p.dashCharges = p.maxDashCharges;

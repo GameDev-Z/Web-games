@@ -83,7 +83,7 @@ export type AnyEnemyKind = EnemyKind | BossKind | MiniBossKind;
 
 export type AttackType = 'bolt' | 'bomb' | 'shard' | 'slash' | 'chain';
 
-export type GameState = 'idle' | 'running' | 'levelup' | 'artifact' | 'paused' | 'victory' | 'defeat';
+export type GameState = 'idle' | 'running' | 'levelup' | 'artifact' | 'infusion' | 'paused' | 'victory' | 'defeat';
 
 export type ProjectileKind =
   | 'bolt'
@@ -166,6 +166,8 @@ export interface HeroDef {
   chainFalloff?: number;
   /** Шанс крита Искры */
   critChance?: number;
+  /** Базовая перезарядка рывка, с (по умолчанию 2.2) */
+  dashCooldown?: number;
   startAttrs: Record<AttrId, number>;
   /**
    * Врождённая стихия оружия. У немагов — physical (обычный урон),
@@ -424,8 +426,10 @@ export interface PlayerState {
   poisonTick: number;
   pickupFlash: number;
   castFlash: number;
-  /** Собранные артефакты (уникальные, максимум 20) */
+  /** Собранные артефакты (уникальные) */
   artifacts: ArtifactId[];
+  /** Выбранные стихийные части оружия на порогах Стихии 3/6/10 (для немагов) */
+  infusionChoices: Partial<Record<number, ElementId>>;
   /** Использовано ли возрождение артефакта «Второе сердце» */
   secondHeartUsed: boolean;
   /** Момент, когда снова сработает «Пламенное сердце» */
@@ -532,6 +536,18 @@ export interface Enemy {
   poisonTick: number;
   /** Шок (гроза): +12% получаемого урона */
   shockUntil: number;
+}
+
+/** Ледяная копия Вьюги, оставленная на месте рывка. */
+export interface IceClone {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  damage: number;
+  tauntRadius: number;
 }
 
 export interface LobData {
@@ -774,6 +790,12 @@ export interface ArtifactChoicePayload {
   rerolled: boolean;
 }
 
+export interface InfusionChoicePayload {
+  threshold: number;
+  ability: AbilityDef;
+  choices: ElementId[];
+}
+
 export interface GameEvents {
   levelup: LevelUpPayload;
   levelupResolved: { level: number; remaining: number };
@@ -784,6 +806,8 @@ export interface GameEvents {
   artifact: ArtifactGrantedPayload;
   artifactChoice: ArtifactChoicePayload;
   artifactResolved: { remaining: number };
+  infusionChoice: InfusionChoicePayload;
+  infusionResolved: { threshold: number; element: ElementId };
   rerollGained: { total: number };
   victory: RunStats;
   defeat: RunStats;

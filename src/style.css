@@ -1028,6 +1028,23 @@ kbd {
 .pause-sounds { display: flex; justify-content: space-between; align-items: center; margin-top: 13px; padding-top: 11px; border-top: 1px dashed rgba(255, 244, 214, 0.12); font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em; color: rgba(255, 244, 214, 0.5); }
 .pause-sounds .icon-btn { width: 38px; height: 38px; border-radius: 12px; }
 .pause-artifacts-count { margin-left: auto; padding: 2px 9px; border-radius: 999px; border: 1.5px solid rgba(255, 209, 92, 0.4); background: rgba(8, 8, 24, 0.55); color: var(--gold); font-size: 11px; font-weight: 900; letter-spacing: 0.03em; }
+.infusion-modal { width: min(880px, 100%); margin: auto; text-align: center; animation: modalPop 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.infusion-cards { display: flex; justify-content: center; align-items: stretch; gap: 12px; margin-top: 18px; }
+.infusion-card { position: relative; flex: 1 1 0; max-width: 210px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 20px 13px 15px; border-radius: 20px; border: 2.5px solid var(--elem-color); background: linear-gradient(180deg, rgba(38, 36, 88, 0.96), rgba(20, 19, 48, 0.98)); color: var(--cream); font-family: inherit; cursor: pointer; box-shadow: 0 6px 0 #08081d, 0 0 26px rgba(0, 0, 0, 0.25); transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease; animation: cardRise 0.34s cubic-bezier(0.2, 0.9, 0.3, 1.08) backwards; }
+.infusion-card:nth-child(2) { animation-delay: 0.05s; }
+.infusion-card:nth-child(3) { animation-delay: 0.1s; }
+.infusion-card:nth-child(4) { animation-delay: 0.15s; }
+.infusion-card:hover { transform: translateY(-6px); box-shadow: 0 10px 0 #08081d, 0 0 32px var(--elem-color); filter: brightness(1.1); }
+.infusion-card:active { transform: translateY(-1px); }
+.infusion-key { position: absolute; top: 9px; right: 9px; width: 25px; height: 25px; border-radius: 8px; display: grid; place-items: center; background: rgba(7, 8, 24, 0.65); border: 1.5px solid rgba(255, 244, 214, 0.22); font-family: var(--font-display); font-size: 12px; color: rgba(255, 244, 214, 0.85); }
+.infusion-icon { width: 58px; height: 58px; border-radius: 18px; display: grid; place-items: center; background: var(--elem-color); border: 3px solid var(--ink); box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35), inset 0 3px 0 rgba(255, 255, 255, 0.25); font-size: 30px; line-height: 1; }
+.infusion-card strong { margin-top: 4px; font-family: var(--font-display); font-weight: 400; font-size: 20px; color: var(--cream); text-shadow: 0 2px 0 var(--ink); }
+.infusion-effect { font-size: 12px; line-height: 1.38; font-weight: 700; color: rgba(255, 244, 214, 0.72); }
+.infusion-card small { margin-top: auto; padding: 4px 8px; border-radius: 999px; background: rgba(8, 8, 24, 0.58); border: 1px solid rgba(255, 244, 214, 0.16); font-size: 10px; font-weight: 900; color: var(--elem-color); }
+@media (max-width: 720px) {
+  .infusion-cards { flex-wrap: wrap; }
+  .infusion-card { flex: 1 1 calc(50% - 12px); max-width: none; }
+}
 .pause-modal--artifacts { width: min(900px, 100%); max-height: min(88vh, 780px); overflow-y: auto; padding: 22px 24px 18px; text-align: left; }
 .pause-modal--artifacts .pause-head { text-align: center; }
 .pause-modal--artifacts .pause-head p { margin-bottom: 12px; }

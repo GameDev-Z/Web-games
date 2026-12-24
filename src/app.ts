@@ -5,7 +5,7 @@ import { HEROES, HERO_LIST } from './game/heroes';
 import { ATTR_DEFS, getUnlockedAbilityIds } from './game/upgrades';
 import { ARTIFACT_LIST } from './game/artifacts';
 import { STORAGE_KEYS, HERO_IDS, STORY_WAVE_COUNT } from './game/constants';
-import type { AbilityDef, AnyEnemyKind, ArtifactDef, ArtifactId, AttrId, HeroId, ModeId, RunStats } from './game/types';
+import type { AbilityDef, AnyEnemyKind, ArtifactDef, ArtifactId, AttrId, ElementId, HeroId, ModeId, RunStats } from './game/types';
 import { drawHeroPortrait } from './game/render/heroArt';
 import { drawEnemyPortrait } from './game/render/enemyArt';
 import { HudController } from './ui/hud';
@@ -17,6 +17,7 @@ import {
   heroSelectTemplate,
   howToTemplate,
   icon,
+  infusionChoiceTemplate,
   levelUpTemplate,
   menuTemplate,
   pauseArtifactsTemplate,
@@ -167,6 +168,17 @@ export class App {
         this.hud.update();
       }
     });
+    this.game.on('infusionChoice', (p) => {
+      if (this.screen === 'game' && this.hud) {
+        this.hud.modalRoot.innerHTML = infusionChoiceTemplate(p);
+      }
+    });
+    this.game.on('infusionResolved', () => {
+      if (this.screen === 'game' && this.hud) {
+        this.hud.modalRoot.innerHTML = '';
+        this.hud.update();
+      }
+    });
     this.game.on('rerollGained', (p) => {
       if (this.screen === 'game') this.showRerollToast(p.total);
     });
@@ -223,6 +235,16 @@ export class App {
         if (idx >= 0 && idx < this.game.artifactOffer.length) {
           e.preventDefault();
           this.pickArtifact(this.game.artifactOffer[idx]);
+        }
+        return;
+      }
+      if (st === 'infusion') {
+        let idx = -1;
+        if (e.code.startsWith('Digit')) idx = Number(e.code.slice(5)) - 1;
+        else if (e.code.startsWith('Numpad')) idx = Number(e.code.slice(6)) - 1;
+        if (idx >= 0 && idx < this.game.infusionOffer.length) {
+          e.preventDefault();
+          this.game.chooseInfusion(this.game.infusionOffer[idx]);
         }
         return;
       }
@@ -371,6 +393,14 @@ export class App {
         case 'pick-artifact': {
           const artifactId = target.dataset.artifact as ArtifactId | undefined;
           if (artifactId) this.pickArtifact(artifactId, target);
+          break;
+        }
+        case 'pick-infusion': {
+          const element = target.dataset.element as ElementId | undefined;
+          if (element && this.game.state === 'infusion' && this.game.infusionOffer.includes(element)) {
+            this.audio.play('uiClick');
+            this.game.chooseInfusion(element);
+          }
           break;
         }
         case 'reroll-artifact': {

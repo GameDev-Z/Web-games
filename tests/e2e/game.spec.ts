@@ -423,8 +423,8 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     // В правилах можно раскрыть способности каждого из 5 героев: 5 × 21 = 105
     await expect(page.locator('.hero-abilities-card')).toHaveCount(5);
     await expect(page.locator('.hero-abilities-card .ha-item')).toHaveCount(105);
-    await expect(page.locator('.hero-abilities-card').first()).toContainText('Тлеющий заряд');
-    await expect(page.locator('.hero-abilities-card').nth(1)).toContainText('Горящий фитиль');
+    await expect(page.locator('.hero-abilities-card').first()).toContainText('Искра стихии');
+    await expect(page.locator('.hero-abilities-card').nth(1)).toContainText('Фитиль стихии');
     await expect(page.locator('.hero-abilities-card').nth(2)).toContainText('Морозная завеса');
     await expect(page.locator('.hero-abilities-card').nth(3)).toContainText('Лунный вой');
     await expect(page.locator('.hero-abilities-card').nth(3)).not.toContainText('Метеор');
@@ -926,8 +926,8 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       const noBurn = !(t0.burnUntil > g.time);
       g.enemies.length = 0;
 
-      // 2. Стихия 3: оружие получает огненную часть и поджигает
-      g.debugApplyBuild({ ...base, element: 3 });
+      // 2. Стихия 3: игрок выбрал огненную часть — оружие поджигает
+      g.debugApplyBuild({ ...base, element: 3 }, { 3: 'fire' });
       const t3 = g.debugSpawnTarget(240, 60, 50000, 'slime');
       g.damageEnemy(t3, 100, g.player.x, g.player.y, {
         source: 'weapon',
@@ -945,7 +945,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       gb.hazards = [];
       gb.player.invuln = 9999;
       gb.player.attackTimer = 0;
-      gb.debugApplyBuild({ ...base, element: 6 });
+      gb.debugApplyBuild({ ...base, element: 6 }, { 3: 'fire', 6: 'poison' });
       const golem = gb.debugSpawnTarget(120, 0, 50000, 'golem');
       await new Promise((r) => setTimeout(r, 1400));
       const poisonCloud = gb.hazards.some((h) => h.kind === 'poison_cloud');
@@ -1654,5 +1654,125 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     });
     expect(leech.state).toBe('emerge');
     expect(leech.timer).toBeLessThan(0.45);
+  });
+
+  test('физический герой выбирает стихийную часть оружия на пороге Стихии', async ({ page }) => {
+    await page.evaluate(() => {
+      window.__app.startRun('iskra', 'story');
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+      g.player.attrs = { ...g.player.attrs, element: 2 };
+      g.player.pendingLevelUps = 1;
+      g.state = 'levelup';
+      g.levelUpChoices = ['element'];
+      g.chooseAttribute('element');
+    });
+    await expect(page.locator('.infusion-modal')).toBeVisible();
+    const cards = page.locator('.infusion-card');
+    await expect(cards).toHaveCount(4);
+    await expect(page.locator('.infusion-cards')).toContainText('Огонь');
+    await expect(page.locator('.infusion-cards')).toContainText('Лёд');
+    await expect(page.locator('.infusion-cards')).toContainText('Гроза');
+    await expect(page.locator('.infusion-cards')).toContainText('Яд');
+
+    await page.locator('.infusion-card[data-element="frost"]').click();
+    await expect(page.locator('.infusion-modal')).toHaveCount(0);
+    const res = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        state: g.state,
+        infusions: [...g.stats.weaponInfusions],
+        choice: g.player.infusionChoices[3],
+        pending: g.player.pendingLevelUps,
+      };
+    });
+    expect(res.state).toBe('running');
+    expect(res.infusions).toEqual(['frost']);
+    expect(res.choice).toBe('frost');
+    expect(res.pending).toBe(0);
+    await expect(page.locator('.toast--ability').last()).toContainText('Искра стихии');
+  });
+
+  test('Бум: физические бомбы и пониженная живучесть; Вьюга: ледяная копия на рывке', async ({ page }) => {
+    // Бум: базовая бомба физическая (не поджигает и не режется огнестойкостью), герой менее живучий
+    const bum = await page.evaluate(() => {
+      window.__app.startRun('bum', 'story');
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.hazards = [];
+      g.player.invuln = 9999;
+      g.player.attackTimer = 0;
+      const target = g.debugSpawnTarget(110, 0, 500, 'imp');
+      target.speed = 0;
+      target.damage = 0;
+      (window as unknown as { __bumTarget: number }).__bumTarget = target.id;
+      return {
+        baseHp: g.hero.baseHp,
+        damageTakenMult: g.stats.damageTakenMult,
+        targetId: target.id,
+      };
+    });
+    expect(bum.baseHp).toBe(120);
+    expect(bum.damageTakenMult).toBeCloseTo(0.88);
+    await page.waitForTimeout(1200);
+    const bumAfter = await page.evaluate(() => {
+      const g = window.__game;
+      const target = g.enemies.find((e) => e.id === (window as unknown as { __bumTarget: number }).__bumTarget);
+      return {
+        hp: target?.hp ?? 0,
+        burned: target ? target.burnUntil > g.time : false,
+        time: g.time,
+      };
+    });
+    expect(bumAfter.hp).toBeLessThan(500);
+    expect(500 - bumAfter.hp).toBeGreaterThan(20); // физический урон, а не огненный с сопротивлением беса
+    expect(bumAfter.burned).toBe(false);
+
+    // Вьюга: рывок оставляет ледяную копию с увеличенной перезарядкой; копия взрывается при контакте
+    const vyuga = await page.evaluate(() => {
+      window.__app.startRun('vyuga', 'story');
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.blasts = [];
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+      const target = g.debugSpawnTarget(30, 0, 500, 'slime');
+      target.speed = 0;
+      target.damage = 0;
+      (window as unknown as { __vyugaTarget: number }).__vyugaTarget = target.id;
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      const clone = g.iceClones[0];
+      return {
+        clones: g.iceClones.length,
+        cloneLife: clone?.life ?? 0,
+        cloneMaxLife: clone?.maxLife ?? 0,
+        cloneDamage: clone?.damage ?? 0,
+        dashRecharge: g.player.dashRecharge,
+      };
+    });
+    expect(vyuga.clones).toBe(1);
+    expect(vyuga.cloneLife).toBeCloseTo(2);
+    expect(vyuga.cloneMaxLife).toBeCloseTo(2);
+    expect(vyuga.cloneDamage).toBeGreaterThan(0);
+    expect(vyuga.dashRecharge).toBeGreaterThan(2.5); // базовая перезарядка Вьюги увеличена до 3.2 с
+
+    await page.waitForTimeout(200);
+    const vyugaAfter = await page.evaluate(() => {
+      const g = window.__game;
+      const target = g.enemies.find((e) => e.id === (window as unknown as { __vyugaTarget: number }).__vyugaTarget);
+      return {
+        clones: g.iceClones.length,
+        hp: target?.hp ?? 0,
+        slowed: target ? target.slowUntil > g.time : false,
+      };
+    });
+    expect(vyugaAfter.clones).toBe(0);
+    expect(vyugaAfter.hp).toBeLessThan(500);
+    expect(vyugaAfter.slowed).toBe(true);
   });
 });
