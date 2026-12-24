@@ -1542,4 +1542,117 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(r.fireDealt).toBeGreaterThan(100); // весь урон горения уже внутри удара
     expect(r.instantBurnUntil).toBe(0); // горение не остаётся висеть
   });
+
+  test('мобы: иммунитет к яду, усиленный рывок пса, прыжок паука и быстрое выныривание пиявки', async ({ page }) => {
+    await page.evaluate(() => {
+      window.__app.startRun('iskra', 'story');
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+    });
+    await page.waitForTimeout(200);
+
+    // Скелет, призрак и тыквенный рыцарь не получают урона от яда (в т.ч. чистого яда), но получают физический урон
+    const immunity = await page.evaluate(() => {
+      const g = window.__game;
+      const result: Record<string, { poison: number; physical: number }> = {};
+      for (const kind of ['skeleton', 'ghost', 'pumpkin'] as const) {
+        g.enemies.length = 0;
+        const enemy = g.debugSpawnTarget(60, 0, 500, kind);
+        const poison = g.damageEnemy(enemy, 100, g.player.x, g.player.y, { element: 'poison' });
+        const physical = g.damageEnemy(enemy, 100, g.player.x, g.player.y, { element: 'physical' });
+        result[kind] = { poison, physical };
+      }
+      g.enemies.length = 0;
+      const slime = g.debugSpawnTarget(60, 0, 500, 'slime');
+      const slimePoison = g.damageEnemy(slime, 100, g.player.x, g.player.y, { element: 'poison' });
+      g.enemies.length = 0;
+      return { result, slimePoison };
+    });
+    for (const kind of ['skeleton', 'ghost', 'pumpkin']) {
+      expect(immunity.result[kind].poison).toBe(0);
+      expect(immunity.result[kind].physical).toBeGreaterThan(0);
+    }
+    expect(immunity.slimePoison).toBeGreaterThan(0);
+
+    // Костяной пёс на рывке наносит повышенный урон
+    const hound = await page.evaluate(() => {
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.player.invuln = 0;
+      g.player.hp = g.stats.maxHp;
+      g.player.damageSources = [];
+      g.player.stunUntil = 0;
+      const h = g.spawnEnemy('hound', { x: g.player.x + 28, y: g.player.y });
+      h.state = 'dash';
+      h.timer = 0.4;
+      h.lockedAngle = Math.PI;
+      h.facing = Math.PI;
+      (window as unknown as { __hound: { id: number; before: number } }).__hound = { id: h.id, before: g.player.hp };
+      return { before: g.player.hp, damage: h.damage };
+    });
+    await page.waitForTimeout(140);
+    const houndAfter = await page.evaluate(() => {
+      const g = window.__game;
+      const info = (window as unknown as { __hound: { id: number; before: number } }).__hound;
+      return { hp: g.player.hp, before: info.before, state: g.enemies.find((e) => e.id === info.id)?.state ?? null };
+    });
+    expect(houndAfter.hp).toBeLessThan(hound.before);
+    expect(hound.before - houndAfter.hp).toBeGreaterThan(hound.damage * 1.2);
+
+    // Паук, пока герой в паутине, с шансом прыгает, травит и отступает
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.player.invuln = 0;
+      g.player.hp = g.stats.maxHp;
+      g.player.damageSources = [];
+      g.player.poisonUntil = 0;
+      g.player.poisonDps = 0;
+      g.player.x = 1600;
+      g.player.y = 1200;
+      g.player.stunUntil = g.time + 5;
+      const spider = g.spawnEnemy('spider', { x: g.player.x + 200, y: g.player.y });
+      spider.state = 'chase';
+      spider.timer = 0.001;
+      spider.attackCd = 999;
+      (g as unknown as { rng: { chance: (p: number) => boolean } }).rng.chance = () => true;
+    });
+    await page.waitForTimeout(750);
+    const spider = await page.evaluate(() => {
+      const g = window.__game;
+      const e = g.enemies.find((x) => x.kind === 'spider');
+      return {
+        state: e?.state ?? null,
+        poisonUntil: g.player.poisonUntil,
+        poisonDps: g.player.poisonDps,
+        time: g.time,
+      };
+    });
+    expect(spider.poisonDps).toBeGreaterThan(0);
+    expect(spider.poisonUntil).toBeGreaterThan(spider.time);
+    expect(['retreat', 'chase']).toContain(spider.state);
+
+    // Пиявка выныривает быстрее (0.42 с вместо 0.78 с)
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.player.stunUntil = 0;
+      g.player.invuln = 9999;
+      const leech = g.spawnEnemy('leech', { x: g.player.x + 100, y: g.player.y });
+      leech.state = 'submerge';
+      leech.timer = 0.01;
+      leech.intangible = true;
+    });
+    await page.waitForTimeout(120);
+    const leech = await page.evaluate(() => {
+      const g = window.__game;
+      const e = g.enemies.find((x) => x.kind === 'leech');
+      return { state: e?.state ?? null, timer: e?.timer ?? 999 };
+    });
+    expect(leech.state).toBe('emerge');
+    expect(leech.timer).toBeLessThan(0.45);
+  });
 });

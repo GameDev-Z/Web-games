@@ -430,6 +430,9 @@ export class Game {
       slowUntil: 0,
       slowFactor: 1,
       stunUntil: 0,
+      poisonUntil: 0,
+      poisonDps: 0,
+      poisonTick: 0,
       pickupFlash: 0,
       castFlash: 0,
       artifacts: [],
@@ -587,6 +590,16 @@ export class Game {
     // Регенерация
     if (p.hp > 0 && p.hp < this.stats.maxHp) {
       p.hp = Math.min(this.stats.maxHp, p.hp + this.stats.regen * dt);
+    }
+    // Отравление героя (паук): периодический урон
+    if (p.hp > 0 && this.time < p.poisonUntil) {
+      p.poisonTick -= dt;
+      if (p.poisonTick <= 0) {
+        p.poisonTick = 0.5;
+        if (p.poisonDps > 0) {
+          this.damagePlayer(p.poisonDps * 0.5, p.x, p.y, 'poison');
+        }
+      }
     }
 
     // Убираем мёртвых врагов
@@ -1682,20 +1695,24 @@ export class Game {
   damageEnemy(enemy: Enemy, rawDamage: number, fromX: number, fromY: number, opts: DamageOptions = {}): number {
     if (enemy.hp <= 0 || rawDamage <= 0) return 0;
     if (enemy.intangible) return 0;
+    // Некоторые враги (скелет, призрак, тыквенный рыцарь) полностью невосприимчивы к яду
+    if (opts.dot && opts.element === 'poison' && enemy.poisonImmune) return 0;
     const primary = opts.element ?? 'physical';
     const infusions = opts.dot
       ? []
-      : [...new Set((opts.infusions ?? []).filter((el) => el !== 'physical' && el !== primary))];
+      : [...new Set((opts.infusions ?? []).filter((el) => el !== 'physical' && el !== primary && !(enemy.poisonImmune && el === 'poison')))];
     const portions = new Map<ElementId, number>();
     let amount = rawDamage;
 
     if (!opts.dot) {
       amount = 0;
       let primaryPart = rawDamage;
-      if (primary !== 'physical') {
+      if (primary !== 'physical' && !(enemy.poisonImmune && primary === 'poison')) {
         primaryPart *= this.stats.elementMult[primary] ?? 1;
         primaryPart *= clamp(1 - (enemy.resist?.[primary] ?? 0), 0.2, 2.0);
         portions.set(primary, primaryPart);
+      } else if (enemy.poisonImmune && primary === 'poison') {
+        primaryPart = 0;
       }
       amount += primaryPart;
       // Дополнительные стихии оружия: каждая добавляет 30% базового урона своей стихией
@@ -1706,6 +1723,7 @@ export class Game {
         portions.set(inf, (portions.get(inf) ?? 0) + part);
         amount += part;
       }
+      if (amount <= 0) return 0;
       if (this.time < enemy.shockUntil) amount *= 1.12;
       // Пассивка Вьюги: замедленные враги получают +18% урона
       if (opts.source === 'weapon' && this.hero.id === 'vyuga' && this.time < enemy.slowUntil) {
@@ -1939,7 +1957,7 @@ export class Game {
     this.kills++;
     const isBoss = enemy.isBoss;
     const isMini = enemy.isMiniboss;
-    const wasPoisoned = this.time < enemy.poisonUntil || _opts.element === 'poison' || !!_opts.infusions?.includes('poison');
+    const wasPoisoned = !enemy.poisonImmune && (this.time < enemy.poisonUntil || _opts.element === 'poison' || !!_opts.infusions?.includes('poison'));
     if (isBoss) {
       this.onBossDefeated(enemy);
     } else if (isMini) {
@@ -2587,6 +2605,20 @@ export class Game {
 
   // ── Урон игроку и поражение ────────────────────────────────────────────────
 
+  /** Накладывает на героя отравление (например, после прыжка паука). */
+  inflictPlayerPoison(dps: number, duration: number): void {
+    const p = this.player;
+    if (!p || p.hp <= 0) return;
+    const resist = clamp(this.stats.statusResist, 0, 0.75);
+    const effectiveDuration = duration * (1 - resist);
+    if (effectiveDuration <= 0) return;
+    if (this.time >= p.poisonUntil) p.poisonTick = 0.5;
+    p.poisonUntil = Math.max(p.poisonUntil, this.time + effectiveDuration);
+    p.poisonDps = Math.max(p.poisonDps, dps);
+    this.fx.floater(p.x, p.y - 72, 'ОТРАВЛЕНИЕ!', '#b9ef5a', 22, true);
+    this.fx.ring(p.x, p.y, 46, 0.35, '#b9ef5a', 4);
+  }
+
   damagePlayer(
     rawDamage: number,
     fromX?: number,
@@ -3169,7 +3201,7 @@ export class Game {
           if (enemy.hp <= 0) continue;
         }
       }
-      if (this.time < enemy.poisonUntil) {
+      if (!enemy.poisonImmune && this.time < enemy.poisonUntil) {
         enemy.poisonTick -= dt;
         if (enemy.poisonTick <= 0) {
           enemy.poisonTick = 0.5 * this.stats.poisonTickIntervalMult;
@@ -5042,6 +5074,9 @@ export class Game {
     p.hasteUntil = 0;
     p.hasteFactor = 1;
     p.damageSources = [];
+    p.poisonUntil = 0;
+    p.poisonDps = 0;
+    p.poisonTick = 0;
   }
 
   debugSetTime(seconds: number): void {

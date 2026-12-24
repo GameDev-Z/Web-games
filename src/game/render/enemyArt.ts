@@ -2422,6 +2422,7 @@ export function drawEnemyPortrait(
     hpScale: 1,
     element: def.element,
     resist: def.resist ? { ...def.resist } : {},
+    poisonImmune: def.poisonImmune ?? false,
     burnUntil: 0,
     burnDps: 0,
     burnTriggerDps: 0,
