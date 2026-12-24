@@ -209,6 +209,8 @@ export interface EnemyDef {
   element: ElementId;
   /** Сопротивления стихиям: -0.3 = уязвимость +30%, 0.8 = сопротивление 80% */
   resist?: Partial<Record<ElementId, number>>;
+  /** Полный иммунитет к урону ядом (скилеты, призраки, тыквенные рыцари) */
+  poisonImmune?: boolean;
 }
 
 // ── Производные характеристики игрока ───────────────────────────────────────
@@ -416,6 +418,10 @@ export interface PlayerState {
   slowFactor: number;
   /** Оцепенение от паутины: до этого времени герой не может двигаться и делать рывок */
   stunUntil: number;
+  /** Отравление героя (прыжок паука): периодический урон до этого времени */
+  poisonUntil: number;
+  poisonDps: number;
+  poisonTick: number;
   pickupFlash: number;
   castFlash: number;
   /** Собранные артефакты (уникальные, максимум 20) */
@@ -512,6 +518,8 @@ export interface Enemy {
   /** Стихия и сопротивления врага */
   element: ElementId;
   resist: Partial<Record<ElementId, number>>;
+  /** Полный иммунитет к урону ядом */
+  poisonImmune: boolean;
   /** Горение (огонь) */
   burnUntil: number;
   burnDps: number;

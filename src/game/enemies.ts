@@ -4,6 +4,13 @@ import type { Game } from './Game';
 import { updateBossAI } from './bossAI';
 import { updateMinibossAI } from './minibossAI';
 
+/** Разброс прицеливания стреляющих мобов: ±15° от изначального направления. */
+const ENEMY_SHOT_SPREAD = (15 * Math.PI) / 180;
+
+function spreadShot(game: Game, angle: number): number {
+  return angle + game.rng.range(-ENEMY_SHOT_SPREAD, ENEMY_SHOT_SPREAD);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 //  15 враждебных мобов + босс. У каждого — свой ИИ, сила и особенность.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -65,7 +72,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     name: 'Скелет-лучник',
     title: 'Костлявый снайпер',
     description: 'Древний стражник, который так и не научился сдаваться. Держится поодаль и осыпает героя стрелами, а после гибели рассыпается на кости.',
-    feature: 'Стреляет издалека и отступает вплотную. После гибели остаётся куча костей: растопчи её, иначе через 6 секунд скелет соберётся снова (с 70% HP).',
+    feature: 'Стреляет издалека и отступает вплотную. После гибели остаётся куча костей: растопчи её, иначе через 6 секунд скелет соберётся снова (с 70% HP). Яд на него не действует.',
     threat: 2,
     unlockWave: 2,
     radius: 18,
@@ -76,13 +83,14 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     cost: 2.5,
     color: '#e8e3d5',
     element: 'physical', resist: { fire: -0.15, poison: 0.6 },
+    poisonImmune: true,
   },
   ghost: {
     kind: 'ghost',
     name: 'Призрак',
     title: 'Туманный гость',
     description: 'Неупокоенная душа из старой сказки. То сгущается в сияющий силуэт, то тает в тумане, не давая себя ударить.',
-    feature: 'Периодически уходит в туман: его нельзя ранить, но он быстрее.',
+    feature: 'Периодически уходит в туман: его нельзя ранить, но он быстрее. Яд на него не действует.',
     threat: 2,
     unlockWave: 3,
     radius: 20,
@@ -93,13 +101,14 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     cost: 2.5,
     color: '#9fe9ff',
     element: 'frost', resist: { frost: 0.6, poison: 0.6, fire: -0.2, storm: -0.25 },
+    poisonImmune: true,
   },
   spider: {
     kind: 'spider',
     name: 'Паук-ткач',
     title: 'Восьмилапый охотник',
     description: 'Плетёт липкую паутину и не любит, когда к нему подходят слишком близко. Меткий плевок сковывает героя по рукам и ногам.',
-    feature: 'Стреляет паутиной: попадание оцепеняет героя на 0,75 с — он не может двигаться и делать рывок.',
+    feature: 'Стреляет паутиной: попадание оцепеняет героя на 0,75 с. Если герой уже в паутине, с шансом 30% прыгает на него, травит и отступает на дистанцию выстрела.',
     threat: 2,
     unlockWave: 1,
     radius: 20,
@@ -133,7 +142,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     name: 'Костяной пёс',
     title: 'Сорвавшийся с цепи',
     description: 'Когда-то он охранял кладбище, а теперь сам гоняет живых. Перед броском приседает и рычит, а после рывка на миг замирает, переводя дух.',
-    feature: 'Приседает, целится и совершает рывок. После броска замирает на 0,7 с и получает +25% урона — лучший момент для удара.',
+    feature: 'Приседает, целится и совершает рывок, наносящий 160% урона. После броска замирает на 0,7 с и получает +25% урона — лучший момент для удара.',
     threat: 3,
     unlockWave: 5,
     radius: 21,
@@ -184,7 +193,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     name: 'Тыквенный рыцарь',
     title: 'Страж с грядки',
     description: 'Рыцарь без головы, но с отличной тыквой. Медленно шагает на героя, прикрываясь большим щитом.',
-    feature: 'Периодически поднимает щит: в это время получает лишь 30% урона.',
+    feature: 'Периодически поднимает щит: в это время получает лишь 30% урона. Яд на него не действует.',
     threat: 4,
     unlockWave: 9,
     radius: 28,
@@ -195,6 +204,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     cost: 4,
     color: '#ff9f43',
     element: 'physical', resist: { fire: 0.35, frost: 0.2, poison: 0.5, storm: -0.2 },
+    poisonImmune: true,
   },
   crow: {
     kind: 'crow',
@@ -235,7 +245,7 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     name: 'Пиявка-тень',
     title: 'Из-под земли',
     description: 'Скользкий сгусток тьмы, который обожает появляться там, где его совсем не ждут. Смотрите под ноги!',
-    feature: 'Ныряет в тень, становится неуязвимой и выныривает рядом с героем.',
+    feature: 'Ныряет в тень, становится неуязвимой и быстро выныривает рядом с героем.',
     threat: 3,
     unlockWave: 11,
     radius: 18,
@@ -424,6 +434,7 @@ export function createEnemy(game: Game, def: EnemyDef, id: number, x: number, y:
     hpScale: hpMult,
     element: def.element,
     resist: def.resist ? { ...def.resist } : {},
+    poisonImmune: def.poisonImmune ?? false,
     burnUntil: 0,
     burnDps: 0,
     burnTriggerDps: 0,
@@ -595,14 +606,15 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
       if (enemy.state === 'aim') {
         enemy.timer -= dt;
         if (enemy.timer <= 0) {
+          const aim = spreadShot(game, ang);
           const mx = enemy.x + Math.cos(ang) * 22;
           const my = enemy.y + Math.sin(ang) * 22 - 12;
           game.spawnEnemyProjectile({
             kind: 'arrow',
             x: mx,
             y: my,
-            vx: Math.cos(ang) * 320,
-            vy: Math.sin(ang) * 320,
+            vx: Math.cos(aim) * 320,
+            vy: Math.sin(aim) * 320,
             radius: 8,
             damage: enemy.damage * 1.2,
             color: '#e8e3d5',
@@ -617,7 +629,7 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
             lifeMin: 0.12,
             lifeMax: 0.25,
             shape: 'spark',
-            angle: ang,
+            angle: aim,
             spread: 0.6,
           });
           enemy.attackCd = 2.3;
@@ -680,13 +692,47 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
       break;
     }
 
-    // ── Паук: плетёт паутину и кружит на дистанции ───────────────────────────
+    // ── Паук: плетёт паутину, кружит на дистанции и прыгает на запутанного героя ──
     case 'spider': {
       enemy.facing = ang;
+      if (enemy.state === 'leap') {
+        enemy.timer -= dt;
+        enemy.x += Math.cos(ang) * 560 * dt;
+        enemy.y += Math.sin(ang) * 560 * dt;
+        const hitDist = enemy.radius + p.radius + 6;
+        if (d <= hitDist || enemy.timer <= 0) {
+          if (d <= hitDist + 12) {
+            game.damagePlayer(enemy.damage * 0.8, enemy.x, enemy.y, 'poison', `enemy:${enemy.id}`);
+            game.inflictPlayerPoison(enemy.baseDamage * 0.4, 3.2);
+            game.fx.ring(p.x, p.y, 46, 0.32, '#b9ef5a', 4);
+            game.fx.burst(p.x, p.y, 10, {
+              colors: ['#b9ef5a', '#9b7bff', '#ffffff'],
+              speedMin: 30,
+              speedMax: 130,
+              sizeMin: 3,
+              sizeMax: 6,
+              lifeMin: 0.2,
+              lifeMax: 0.45,
+              shape: 'dot',
+            });
+          }
+          enemy.state = 'retreat';
+          enemy.timer = 1.5;
+          enemy.attackCd = Math.max(enemy.attackCd, 1.8);
+        }
+        break;
+      }
+      if (enemy.state === 'retreat') {
+        enemy.timer -= dt;
+        enemy.x -= Math.cos(ang) * speed * 1.7 * dt;
+        enemy.y -= Math.sin(ang) * speed * 1.7 * dt;
+        if (d >= 280 || enemy.timer <= 0) enemy.state = 'chase';
+        break;
+      }
       if (enemy.state === 'cast') {
         enemy.timer -= dt;
         if (enemy.timer <= 0) {
-          const a = ang + game.rng.range(-0.08, 0.08);
+          const a = spreadShot(game, ang);
           game.spawnEnemyProjectile({
             kind: 'web',
             x: enemy.x + Math.cos(ang) * 20,
@@ -702,8 +748,34 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
           });
           enemy.attackCd = 2.6;
           enemy.state = 'chase';
+          // Даём шанс на прыжок, пока герой ещё не успел выпутаться из паутины.
+          enemy.timer = 0.55;
         }
         break;
+      }
+      // Проверка прыжка на запутанного героя (30% при каждой возможности)
+      enemy.timer -= dt;
+      if (enemy.timer <= 0) {
+        enemy.timer = 0.85;
+        if (p.stunUntil > game.time && d < 500 && d > enemy.radius + p.radius + 8 && game.rng.chance(0.3)) {
+          enemy.state = 'leap';
+          enemy.timer = 0.42;
+          enemy.telegraph = 0.42;
+          enemy.lockedAngle = ang;
+          enemy.attackCd = Math.max(enemy.attackCd, 1.2);
+          game.fx.ring(enemy.x, enemy.y, 38, 0.28, '#eaf6ff', 4);
+          game.fx.burst(enemy.x, enemy.y, 8, {
+            colors: ['#eaf6ff', '#9b7bff', '#ffffff'],
+            speedMin: 30,
+            speedMax: 120,
+            sizeMin: 3,
+            sizeMax: 6,
+            lifeMin: 0.18,
+            lifeMax: 0.35,
+            shape: 'dot',
+          });
+          break;
+        }
       }
       const orbit = Math.sin(enemy.seed * 2.7) >= 0 ? 1 : -1;
       if (d > 280) {
@@ -777,6 +849,23 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
         const la = enemy.lockedAngle ?? ang;
         enemy.x += Math.cos(la) * 460 * slow * dt;
         enemy.y += Math.sin(la) * 460 * slow * dt;
+        // Рывок пса наносит повышенный урон (160% базового)
+        if (d < enemy.radius + p.radius + 4) {
+          const dealt = game.damagePlayer(enemy.damage * 1.6, enemy.x, enemy.y, enemy.element, `enemy:${enemy.id}`);
+          if (dealt > 0) {
+            game.fx.burst(p.x, p.y, 10, {
+              colors: ['#e6ddc7', '#ff6b6b', '#ffffff'],
+              speedMin: 50,
+              speedMax: 190,
+              sizeMin: 3,
+              sizeMax: 7,
+              lifeMin: 0.2,
+              lifeMax: 0.4,
+              shape: 'spark',
+            });
+            game.addShake(4, 0.16);
+          }
+        }
         if (game.rng.chance(0.5)) {
           game.fx.burst(enemy.x, enemy.y + 8, 1, {
             colors: ['#e6ddc7', '#ffe27a'],
@@ -870,12 +959,13 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
       if (enemy.state === 'cast') {
         enemy.timer -= dt;
         if (enemy.timer <= 0) {
+          const aim = spreadShot(game, ang);
           game.spawnEnemyProjectile({
             kind: 'fireball',
             x: enemy.x + Math.cos(ang) * 18,
             y: enemy.y + Math.sin(ang) * 18 - 8,
-            vx: Math.cos(ang) * 300,
-            vy: Math.sin(ang) * 300,
+            vx: Math.cos(aim) * 300,
+            vy: Math.sin(aim) * 300,
             radius: 9,
             damage: enemy.damage * 1.15,
             color: '#ff8a3d',
@@ -976,8 +1066,9 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
         enemy.timer -= dt;
         if (enemy.timer <= 0) {
           const count = 5;
+          const fanAim = spreadShot(game, ang);
           for (let i = 0; i < count; i++) {
-            const a = ang + (i - (count - 1) / 2) * 0.19;
+            const a = fanAim + (i - (count - 1) / 2) * 0.19;
             game.spawnEnemyProjectile({
               kind: 'iceshard',
               x: enemy.x + Math.cos(a) * 20,
@@ -1002,7 +1093,7 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
             lifeMin: 0.2,
             lifeMax: 0.4,
             shape: 'star',
-            angle: ang,
+            angle: fanAim,
             spread: 1.0,
           });
           enemy.attackCd = 3.0;
@@ -1046,8 +1137,8 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
           enemy.x = nx;
           enemy.y = ny;
           enemy.state = 'emerge';
-          enemy.timer = 0.78;
-          enemy.telegraph = 0.78;
+          enemy.timer = 0.42;
+          enemy.telegraph = 0.42;
           enemy.intangible = false;
           enemy.attackCd = 3.8;
           game.fx.ring(enemy.x, enemy.y, 50, 0.4, '#b18cff', 5);
@@ -1100,7 +1191,7 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
         enemy.timer -= dt;
         if (enemy.timer <= 0) {
           for (const spread of [-0.28, 0.28]) {
-            const a = ang + spread;
+            const a = spreadShot(game, ang + spread);
             game.spawnEnemyProjectile({
               kind: 'hex',
               x: enemy.x + Math.cos(a) * 16,
