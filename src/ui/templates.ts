@@ -578,6 +578,7 @@ export interface PauseParams {
   waveLabel: string;
   musicEnabled: boolean;
   soundEnabled: boolean;
+  artifacts: ArtifactId[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -688,6 +689,7 @@ export function pauseTemplate(p: PauseParams): string {
         </div>
         <div class="pause-actions">
           <button class="btn btn--primary" data-action="resume">${icon('play')} <span>Продолжить</span> <kbd>Esc</kbd></button>
+          <button class="btn btn--soft pause-artifacts-btn" data-action="pause-artifacts">${icon('book')} <span>Мои артефакты</span> <b class="pause-artifacts-count">${p.artifacts.length}/${ARTIFACT_LIST.length}</b></button>
           <button class="btn btn--soft" data-action="restart">${icon('refresh')} <span>Начать заново</span></button>
           <button class="btn btn--soft" data-action="change-hero">${icon('star')} <span>Сменить героя</span></button>
           <button class="btn btn--soft" data-action="back-menu">${icon('home')} <span>В меню</span></button>
@@ -695,6 +697,40 @@ export function pauseTemplate(p: PauseParams): string {
         <div class="pause-sounds">
           <span>Звук</span>
           <div class="sound-toggles">${soundButtons(p.musicEnabled, p.soundEnabled)}</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+export function pauseArtifactsTemplate(artifacts: ArtifactId[]): string {
+  const cards =
+    artifacts.length === 0
+      ? `<div class="pause-artifacts-empty">${icon('trophy')} <strong>Артефактов пока нет</strong><span>Первый дар можно выбрать на 10-м уровне или получить с реликвии минибосса.</span></div>`
+      : artifacts
+          .map((id) => {
+            const art = getArtifact(id);
+            return `<article class="artifact-card pause-artifact-card rarity--${art.rarity}" style="--art-color:${art.color}">
+              <span class="artifact-ic">${art.icon}</span>
+              <div>
+                <span class="artifact-card-top"><span class="artifact-choice-rarity">${ARTIFACT_RARITY_LABEL[art.rarity]}</span><span class="artifact-choice-category">${art.category}</span></span>
+                <strong>${art.name}</strong>
+                <p>${art.description}</p>
+                <p class="pause-artifact-flavor">${art.flavor}</p>
+              </div>
+            </article>`;
+          })
+          .join('');
+  return `
+    <div class="modal-backdrop modal-backdrop--pause">
+      <div class="modal pause-modal pause-modal--artifacts" role="dialog" aria-modal="true" aria-label="Собранные артефакты">
+        <div class="pause-head">
+          <span class="eyebrow">Коллекция забега</span>
+          <h2>Мои артефакты</h2>
+          <p>Собрано ${artifacts.length} из ${ARTIFACT_LIST.length}. Каждый артефакт действует до конца забега.</p>
+        </div>
+        <div class="artifact-gallery pause-artifact-gallery">${cards}</div>
+        <div class="pause-artifact-actions">
+          <button class="btn btn--primary" data-action="pause-back">${icon('back')} <span>Назад к паузе</span> <kbd>Esc</kbd></button>
         </div>
       </div>
     </div>`;
