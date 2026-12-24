@@ -392,4 +392,4 @@
 
 ### Публикация
 
-- После влития в `main` и пуша тега `v1.0.2` релиз публикуется существующим workflow `.github/workflows/release.yml`; детали и номер успешного run добавляются в отчёт после завершения.
+- После влития в `main` и пуша тега `v1.0.2` workflow `.github/workflows/release.yml` (run `51667790324`) успешно прошёл все шаги и опубликовал релиз [v1.0.2](https://github.com/GameDev-Z/Web-games/releases/tag/v1.0.2) с ассетами `sumrak.html` (0.68 МБ), `sumrak-windows-x64.exe` (87.6 МБ) и `SHA256SUMS.txt`; заметки релиза содержат описание нового поведения после смерти босса.
