@@ -3072,29 +3072,9 @@ export class Game {
       // В бесконечном режиме следующий босс придёт не раньше чем через 35 секунд
       this.endlessBossTimer = Math.max(this.endlessBossTimer, this.time + 35);
       this.player.hp = Math.min(this.stats.maxHp, this.player.hp + 15);
-      // Расчищаем часть поля, чтобы дать передышку
-      for (const e of [...this.enemies]) {
-        if (e.isBoss || e.hp <= 0) continue;
-        if (e.isMiniboss) {
-          // Минибосс в зоне расчистки должен умереть по-настоящему: с реликвией,
-          // опытом и очисткой ссылки this.miniboss. Иначе его «призрак» с 0 HP
-          // навсегда застрянет в bossbar и заблокирует появление следующих минибоссов.
-          e.hp = 0;
-          this.onEnemyKilled(e, { source: 'ability' });
-          continue;
-        }
-        e.hp = 0;
-        this.fx.burst(e.x, e.y, 8, {
-          colors: [getEnemyDef(e.kind).color, '#ffe27a', '#ffffff'],
-          speedMin: 50,
-          speedMax: 200,
-          sizeMin: 3,
-          sizeMax: 6,
-          lifeMin: 0.25,
-          lifeMax: 0.5,
-          shape: 'dot',
-        });
-      }
+      // Убийство Пожирателя Сумрака не убивает остальных мобов и минибоссов на карте:
+      // они продолжают бой. Живой минибосс остаётся в bossbar и должен быть добит отдельно;
+      // инвариант в updateRun очистит ссылку, когда он действительно погибнет.
       this.projectiles = this.projectiles.filter((pr) => pr.team === 'player');
       this.blasts = [];
       this.hazards = [];

@@ -1283,12 +1283,11 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(both.barHidden).toBe(false);
     expect(both.isMinibossBar).toBe(false);
 
-    // Убиваем основного босса: расчистка поля не должна оставить мёртвого минибосса-призрака
+    // Убиваем основного босса: минибосс не должен погибнуть вместе с ним и остаться призраком
     await page.evaluate(() => {
       const g = window.__game;
       g.debugKillBoss();
-      g.enemies.length = 0;
-      // Оставляем только реликвию минибосса, чтобы не подбирать опыт и не открывать окно уровня
+      // Убираем лечебные искры босса, чтобы не подбирать их и не открывать окно уровня
       g.pickups = g.pickups.filter((pk) => pk.artifactReward);
     });
     await page.waitForTimeout(350);
@@ -1296,17 +1295,48 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       const g = window.__game;
       return {
         boss: g.boss,
+        minibossKind: g.miniboss?.kind ?? null,
+        minibossHp: g.miniboss?.hp ?? 0,
+        minibossId: g.miniboss?.id ?? null,
+        bossBarHidden: document.querySelector<HTMLElement>('[data-hud="boss-wrap"]')!.hidden,
+        isMinibossBar: document.querySelector('[data-hud="boss-wrap"]')?.classList.contains('is-miniboss'),
+        state: g.state,
+        minibossRelics: g.pickups.filter((pk) => pk.artifactReward).length,
+      };
+    });
+    expect(afterBoss.boss).toBeNull();
+    expect(afterBoss.state).toBe('running');
+    // Смерть босса не убивает минибосса: он жив, а bossbar переключается обратно на него
+    expect(afterBoss.minibossKind).toBe(first.kind);
+    expect(afterBoss.minibossHp).toBeGreaterThan(0);
+    expect(afterBoss.minibossId).not.toBeNull();
+    expect(afterBoss.minibossRelics).toBe(0);
+    expect(afterBoss.bossBarHidden).toBe(false);
+    expect(afterBoss.isMinibossBar).toBe(true);
+
+    // Добиваем минибосса обычным уроном: теперь он должен исчезнуть без призрака в bossbar
+    await page.evaluate(() => {
+      const g = window.__game;
+      if (g.miniboss) {
+        g.damageEnemy(g.miniboss, 999999, g.player.x, g.player.y, { source: 'ability', element: 'fire' });
+      }
+      // Оставляем только реликвию минибосса, чтобы не подбирать опыт и не открывать окно уровня
+      g.pickups = g.pickups.filter((pk) => pk.artifactReward);
+    });
+    await page.waitForTimeout(350);
+    const afterMini = await page.evaluate(() => {
+      const g = window.__game;
+      return {
         miniboss: g.miniboss,
         bossBarHidden: document.querySelector<HTMLElement>('[data-hud="boss-wrap"]')!.hidden,
         state: g.state,
         minibossRelics: g.pickups.filter((pk) => pk.artifactReward).length,
       };
     });
-    expect(afterBoss.boss).toBeNull();
-    expect(afterBoss.miniboss).toBeNull();
-    expect(afterBoss.bossBarHidden).toBe(true);
-    expect(afterBoss.state).toBe('running');
-    expect(afterBoss.minibossRelics).toBeGreaterThanOrEqual(1);
+    expect(afterMini.miniboss).toBeNull();
+    expect(afterMini.bossBarHidden).toBe(true);
+    expect(afterMini.state).toBe('running');
+    expect(afterMini.minibossRelics).toBeGreaterThanOrEqual(1);
 
     // Следующий минибосс приходит на 8:00, как и положено, а не блокируется навсегда
     await page.evaluate(() => {
@@ -1332,5 +1362,67 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(second.next).toBe(720);
     expect(second.barHidden).toBe(false);
     expect(second.isMinibossBar).toBe(true);
+  });
+
+  test('бесконечный режим: убийство Пожирателя Сумрака не убивает остальных мобов на карте', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('iskra', 'endless'));
+    await page.waitForTimeout(250);
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.enemies.length = 0;
+      g.pickups = [];
+      g.bonePiles = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.hazards = [];
+      g.player.invuln = 9999;
+      g.player.attackTimer = 9999;
+      // Неподвижные обычные мобы, чтобы проверить именно эффект смерти босса
+      const slime = g.debugSpawnTarget(-140, 0, 777, 'slime');
+      const bat = g.debugSpawnTarget(140, 0, 888, 'bat');
+      (window as unknown as { __mobIds: number[] }).__mobIds = [slime.id, bat.id];
+      g.debugSpawnBoss();
+    });
+    await page.waitForTimeout(300);
+    const before = await page.evaluate(() => {
+      const g = window.__game;
+      const ids = (window as unknown as { __mobIds: number[] }).__mobIds;
+      return {
+        boss: g.boss?.kind ?? null,
+        mobs: g.enemies.filter((e) => ids.includes(e.id)).map((e) => ({ id: e.id, kind: e.kind, hp: e.hp })),
+        kills: g.kills,
+      };
+    });
+    expect(before.boss).toBe('boss');
+    expect(before.mobs).toHaveLength(2);
+    expect(before.mobs.map((m) => m.kind).sort()).toEqual(['bat', 'slime']);
+
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.player.invuln = 9999;
+      g.debugKillBoss();
+      g.pickups = g.pickups.filter((pk) => pk.artifactReward);
+    });
+    await page.waitForTimeout(350);
+    const after = await page.evaluate(() => {
+      const g = window.__game;
+      const ids = (window as unknown as { __mobIds: number[] }).__mobIds;
+      return {
+        boss: g.boss,
+        bossBarHidden: document.querySelector<HTMLElement>('[data-hud="boss-wrap"]')!.hidden,
+        state: g.state,
+        bossKills: g.bossKills,
+        mobs: g.enemies.filter((e) => ids.includes(e.id)).map((e) => ({ id: e.id, kind: e.kind, hp: e.hp })),
+      };
+    });
+    expect(after.boss).toBeNull();
+    expect(after.bossBarHidden).toBe(true);
+    expect(after.state).toBe('running');
+    expect(after.bossKills).toBe(1);
+    // Оба обычных моба живы и не потеряли здоровье
+    expect(after.mobs).toHaveLength(2);
+    expect(after.mobs.map((m) => m.kind).sort()).toEqual(['bat', 'slime']);
+    expect(after.mobs.find((m) => m.kind === 'slime')?.hp).toBe(777);
+    expect(after.mobs.find((m) => m.kind === 'bat')?.hp).toBe(888);
   });
 });
