@@ -113,6 +113,9 @@ kbd {
   transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease, border-color 0.12s ease, background 0.12s ease;
 }
 .btn:hover { transform: translateY(-2px); filter: brightness(1.04); }
+/* В модальных окнах кнопки не сдвигаются под курсором: иначе на границе кнопки возможен «дрожащий» hover */
+.modal .btn:hover { transform: none; filter: brightness(1.06); }
+.modal .btn:active { transform: translateY(2px); }
 .btn:active { transform: translateY(3px); box-shadow: 0 2px 0 var(--ink), 0 4px 8px rgba(5, 6, 24, 0.3); }
 .btn--primary { background: linear-gradient(180deg, #ffe680 0%, #ffcd52 55%, #ffb23e 100%); color: var(--ink); }
 .btn--endless { background: linear-gradient(180deg, #c3adff 0%, #9279f5 58%, #765bdc 100%); color: var(--ink); }
