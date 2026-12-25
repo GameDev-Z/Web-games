@@ -478,4 +478,4 @@
 ## Тесты и релиз
 
 - `npm run typecheck`, `npm run test` — **73 unit-теста**, `npm run build` — успешно.
-- Версия `package.json` и `package-lock.json` поднята до `1.0.2`, обновлены `docs/RELEASE_NOTES.md`, `README.md`, `docs/GDD.md`. Релиз `v1.0.2` публикуется через workflow `.github/workflows/release.yml` по тегу `v1.0.2` по явному запросу пользователя.
+- Версия `package.json` и `package-lock.json` поднята до `1.0.2`, обновлены `docs/RELEASE_NOTES.md`, `README.md`, `docs/GDD.md`. По явному запросу пользователя создан и отправлен тег `v1.0.2`; workflow `.github/workflows/release.yml` (run `51787416047`) успешно завершился и опубликовал релиз [v1.0.2](https://github.com/GameDev-Z/Web-games/releases/tag/v1.0.2) с ассетами `sumrak.html` (~0.72 МБ), `sumrak-windows-x64.exe` (~87.6 МБ) и `SHA256SUMS.txt`.
