@@ -1,11 +1,12 @@
 import { HERO_LIST, HEROES } from '../game/heroes';
-import { ATTR_DEFS, ATTR_LIST, describeNextThreshold } from '../game/upgrades';
+import { ATTR_DEFS, ATTR_LIST, describeNextThreshold, getAttrPerPoint } from '../game/upgrades';
 import { HERO_ABILITY_MAP, getHeroAbilities } from '../game/heroAbilities';
 import { ARTIFACT_LIST, ARTIFACT_RARITY_LABEL, getArtifact } from '../game/artifacts';
-import { BOSS_DEF, ENEMY_DEF_LIST, MINIBOSS_LIST } from '../game/enemies';
-import { ELEMENTS, ELEMENT_IDS, STORY_WAVE_COUNT } from '../game/constants';
+import { BOSS_DEF, ENEMY_DEF_LIST, MINIBOSS_LIST, getEnemyDef } from '../game/enemies';
+import { ATTR_MAX, ATTR_MIN, ELEMENTS, ELEMENT_IDS, STORY_WAVE_COUNT } from '../game/constants';
 import type {
   AbilityId,
+  AnyEnemyKind,
   ArtifactChoicePayload,
   ArtifactDef,
   ArtifactId,
@@ -17,6 +18,7 @@ import type {
   ModeId,
   RunStats,
 } from '../game/types';
+import type { SavedEnemyGroup } from '../game/debug';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Иконки (inline SVG, наследуют цвет текста)
@@ -46,7 +48,8 @@ export type IconName =
   | 'spark'
   | 'sword'
   | 'check'
-  | 'close';
+  | 'close'
+  | 'bug';
 
 const ICONS: Record<IconName, string> = {
   play: '<path d="M8 5.2v13.6L19.5 12z" fill="currentColor" stroke="none"/>',
@@ -73,6 +76,7 @@ const ICONS: Record<IconName, string> = {
   sword: '<path d="M19.5 4.5l-9 9M14 4.5h5.5V10M7 12l5 5M4.5 14.5l5 5M11.2 12.8l-5.4 5.4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 6.5"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  bug: '<rect x="8" y="8" width="8" height="10" rx="4"/><path d="M9.5 8V5.5M14.5 8V5.5M4 11.5l4 .5M20 11.5l-4 .5M4 16.5l4-1M20 16.5l-4-1M9 19l-2.5 2M15 19l2.5 2"/>',
 };
 
 export function icon(name: IconName, cls = ''): string {
@@ -185,7 +189,7 @@ export function menuTemplate(p: MenuParams): string {
       </div>
     </div>
     <div class="menu-footer">
-      <span class="menu-version">СУМРАК · v1.0 · сделано с любовью к ночным забегам</span>
+      <span class="menu-version">СУМРАК · v1.0.2 · сделано с любовью к ночным забегам</span>
       <div class="sound-toggles">${soundButtons(p.musicEnabled, p.soundEnabled)}</div>
     </div>
   </section>`;
@@ -554,7 +558,7 @@ function levelUpCard(heroId: HeroId, id: AttrId, index: number, value: number): 
       <div class="levelup-pips" aria-hidden="true">
         ${Array.from({ length: 10 }, (_, i) => `<i class="${i < value + 1 ? 'is-on' : ''} ${attr.thresholds.includes(i + 1) ? 'is-th' : ''} ${i + 1 === value + 1 ? 'is-new' : ''}"></i>`).join('')}
       </div>
-      <p class="levelup-perpoint"><span class="perpoint-label">Пассивные характеристики за очко</span><strong>${attr.perPoint}</strong></p>
+      <p class="levelup-perpoint"><span class="perpoint-label">Пассивные характеристики за очко</span><strong>${getAttrPerPoint(heroId, id)}</strong></p>
       <div class="levelup-next ${willUnlock ? 'is-now' : ''}">
         ${
           next
@@ -607,6 +611,7 @@ export interface PauseParams {
   musicEnabled: boolean;
   soundEnabled: boolean;
   artifacts: ArtifactId[];
+  debug?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -718,6 +723,7 @@ export function pauseTemplate(p: PauseParams): string {
         <div class="pause-actions">
           <button class="btn btn--primary" data-action="resume">${icon('play')} <span>Продолжить</span> <kbd>Esc</kbd></button>
           <button class="btn btn--soft pause-artifacts-btn" data-action="pause-artifacts">${icon('book')} <span>Мои артефакты</span> <b class="pause-artifacts-count">${p.artifacts.length}/${ARTIFACT_LIST.length}</b></button>
+          ${p.debug ? `<button class="btn btn--soft pause-debug-btn" data-action="debug-toggle">${icon('bug')} <span>Дебаг-панель</span> <kbd>F2</kbd></button>` : ''}
           <button class="btn btn--soft" data-action="restart">${icon('refresh')} <span>Начать заново</span></button>
           <button class="btn btn--soft" data-action="change-hero">${icon('star')} <span>Сменить героя</span></button>
           <button class="btn btn--soft" data-action="back-menu">${icon('home')} <span>В меню</span></button>
@@ -762,6 +768,118 @@ export function pauseArtifactsTemplate(artifacts: ArtifactId[]): string {
         </div>
       </div>
     </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Отладочная панель (только npm run dev)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface DebugPanelParams {
+  attrs: Record<AttrId, number>;
+  artifacts: ArtifactId[];
+  selectedArtifact: ArtifactId | null;
+  selectedEnemy: AnyEnemyKind;
+  livingCount: number;
+  groups: SavedEnemyGroup[];
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
+}
+
+function debugGroupComposition(entries: SavedEnemyGroup['enemies']): string {
+  return entries
+    .map((entry) => {
+      const def = getEnemyDef(entry.kind);
+      return `<span class="debug-group-chip" style="--dc:${def.color}"><i></i>${def.name} ×${entry.count}</span>`;
+    })
+    .join('');
+}
+
+export function debugPanelTemplate(p: DebugPanelParams): string {
+  const unowned = ARTIFACT_LIST.filter((art) => !p.artifacts.includes(art.id));
+  const artifactOptions =
+    unowned.length > 0
+      ? unowned
+          .map(
+            (art) =>
+              `<option value="${art.id}" ${art.id === p.selectedArtifact ? 'selected' : ''}>${art.icon} ${art.name}</option>`,
+          )
+          .join('')
+      : `<option value="">Все артефакты собраны</option>`;
+  const enemyOption = (kind: AnyEnemyKind, label: string): string =>
+    `<option value="${kind}" ${kind === p.selectedEnemy ? 'selected' : ''}>${label}</option>`;
+  const ownedArtifacts = p.artifacts
+    .map((id) => {
+      const art = getArtifact(id);
+      return `<span class="debug-owned-artifact" style="--art-color:${art.color}" title="${art.name}: ${art.description}">${art.icon}</span>`;
+    })
+    .join('');
+  const groupsHtml =
+    p.groups.length === 0
+      ? `<p class="debug-empty">Сохранённых групп пока нет. Призови врагов и нажми «Сохранить группу».</p>`
+      : p.groups
+          .map(
+            (group) => `
+            <div class="debug-group">
+              <button class="debug-group-main" data-action="debug-summon-group" data-group-id="${escapeHtml(group.id)}" title="Призвать группу одним нажатием">
+                <span class="debug-group-name">${icon('skull')} ${escapeHtml(group.name)}</span>
+                <span class="debug-group-comp">${debugGroupComposition(group.enemies)}</span>
+              </button>
+              <button class="debug-group-del" data-action="debug-delete-group" data-group-id="${escapeHtml(group.id)}" title="Удалить группу" aria-label="Удалить группу ${escapeHtml(group.name)}">${icon('close')}</button>
+            </div>`,
+          )
+          .join('');
+  return `
+    <section class="debug-panel" data-debug-panel aria-label="Отладочная панель">
+      <header class="debug-panel-head">
+        <span class="debug-panel-title">${icon('bug')} Отладка <b>DEV</b></span>
+        <button class="debug-close" data-action="debug-close" title="Закрыть (F2)" aria-label="Закрыть отладочную панель">${icon('close')}</button>
+      </header>
+      <div class="debug-panel-scroll">
+        <section class="debug-section">
+          <h3>Атрибуты</h3>
+          <div class="debug-attr-list">
+            ${ATTR_LIST.map((attr) => {
+              const val = p.attrs[attr.id];
+              return `<div class="debug-attr-row" style="--attr-color:${attr.color}">
+                <span class="debug-attr-ic">${attr.icon}</span>
+                <span class="debug-attr-name">${attr.name}</span>
+                <button class="debug-step" data-action="debug-attr" data-attr="${attr.id}" data-delta="-1" ${val <= ATTR_MIN ? 'disabled' : ''} aria-label="Уменьшить ${attr.name}">−</button>
+                <output class="debug-attr-val" data-debug-attr-value="${attr.id}">${val}</output>
+                <button class="debug-step" data-action="debug-attr" data-attr="${attr.id}" data-delta="1" ${val >= ATTR_MAX ? 'disabled' : ''} aria-label="Увеличить ${attr.name}">+</button>
+              </div>`;
+            }).join('')}
+          </div>
+        </section>
+
+        <section class="debug-section">
+          <h3>Артефакты <span class="debug-count">${p.artifacts.length}/${ARTIFACT_LIST.length}</span></h3>
+          <div class="debug-control-row">
+            <select class="debug-select" data-debug-select="artifact" aria-label="Артефакт для добавления" ${unowned.length === 0 ? 'disabled' : ''}>${artifactOptions}</select>
+            <button class="debug-btn debug-btn--primary" data-action="debug-grant-artifact" ${unowned.length === 0 ? 'disabled' : ''}>Добавить</button>
+          </div>
+          ${p.artifacts.length > 0 ? `<div class="debug-owned-artifacts" aria-label="Собранные артефакты">${ownedArtifacts}</div>` : ''}
+        </section>
+
+        <section class="debug-section">
+          <h3>Противники</h3>
+          <div class="debug-control-row">
+            <select class="debug-select" data-debug-select="enemy" aria-label="Противник для призыва">
+              <optgroup label="Твари">${ENEMY_DEF_LIST.map((def) => enemyOption(def.kind, def.name)).join('')}</optgroup>
+              <optgroup label="Минибоссы">${MINIBOSS_LIST.map((def) => enemyOption(def.kind, def.name)).join('')}</optgroup>
+              <optgroup label="Босс">${enemyOption(BOSS_DEF.kind, BOSS_DEF.name)}</optgroup>
+            </select>
+            <button class="debug-btn debug-btn--primary" data-action="debug-summon-enemy">Призвать</button>
+          </div>
+          <button class="debug-btn debug-btn--wide debug-save-group" data-action="debug-save-group" ${p.livingCount === 0 ? 'disabled' : ''}>
+            <span data-debug-save-label>Сохранить группу (${p.livingCount})</span>
+          </button>
+          <p class="debug-hint">Сохраняет всех живых противников на поле. Нажми на группу ниже, чтобы призвать её одним нажатием.</p>
+          <div class="debug-groups">${groupsHtml}</div>
+        </section>
+      </div>
+    </section>`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

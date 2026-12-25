@@ -2,16 +2,27 @@ import { Game } from './game/Game';
 import { AudioEngine } from './game/audio';
 import { Input } from './game/input';
 import { HEROES, HERO_LIST } from './game/heroes';
-import { ATTR_DEFS, getUnlockedAbilityIds } from './game/upgrades';
+import { ATTR_DEFS, ATTR_LIST, getUnlockedAbilityIds } from './game/upgrades';
 import { ARTIFACT_LIST } from './game/artifacts';
-import { STORAGE_KEYS, HERO_IDS, STORY_WAVE_COUNT } from './game/constants';
+import { ATTR_MAX, ATTR_MIN, STORAGE_KEYS, HERO_IDS, STORY_WAVE_COUNT } from './game/constants';
 import type { AbilityDef, AnyEnemyKind, ArtifactDef, ArtifactId, AttrId, ElementId, HeroId, ModeId, RunStats } from './game/types';
 import { drawHeroPortrait } from './game/render/heroArt';
 import { drawEnemyPortrait } from './game/render/enemyArt';
+import {
+  DEBUG_GROUPS_STORAGE_KEY,
+  DEBUG_GROUP_LIMIT,
+  DEV_MODE,
+  expandEnemyGroup,
+  isValidEnemyKind,
+  normalizeSavedGroups,
+  summarizeEnemyKinds,
+  type SavedEnemyGroup,
+} from './game/debug';
 import { HudController } from './ui/hud';
 import {
   artifactChoiceTemplate,
   bestiaryTemplate,
+  debugPanelTemplate,
   formatScore,
   heroDetailHtml,
   heroSelectTemplate,
@@ -75,6 +86,7 @@ export class App {
   musicEnabled = true;
   lastResult: RunStats | null = null;
   lastNewRecord = false;
+  readonly debugEnabled = DEV_MODE;
 
   private hud: HudController | null = null;
   private pauseView: 'main' | 'artifacts' = 'main';
@@ -86,6 +98,14 @@ export class App {
   private readonly host: HTMLElement;
   private readonly toastLayer: HTMLElement;
   private readonly toastTimers = new Set<number>();
+  private debugOpen = false;
+  private debugPanel: HTMLElement | null = null;
+  private debugSelectedArtifact: ArtifactId | null = null;
+  private debugSelectedEnemy: AnyEnemyKind = 'slime';
+  private debugGroups: SavedEnemyGroup[] = [];
+  private debugGroupSeq = 1;
+  private debugArtifactSig = '';
+  private lastDebugSyncAt = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -127,6 +147,18 @@ export class App {
     } catch {
       /* noop */
     }
+    if (this.debugEnabled) {
+      try {
+        this.debugGroups = normalizeSavedGroups(localStorage.getItem(DEBUG_GROUPS_STORAGE_KEY));
+      } catch {
+        this.debugGroups = [];
+      }
+    }
+  }
+
+  private saveDebugGroups(): void {
+    if (!this.debugEnabled) return;
+    write(DEBUG_GROUPS_STORAGE_KEY, JSON.stringify(this.debugGroups));
   }
 
   private saveRecords(): void {
@@ -212,6 +244,11 @@ export class App {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.screen === 'game') {
+      if (e.code === 'F2' && this.debugEnabled) {
+        e.preventDefault();
+        this.toggleDebugPanel();
+        return;
+      }
       const st = this.game.state;
       if (st === 'levelup') {
         let idx = -1;
@@ -407,10 +444,218 @@ export class App {
           this.rerollArtifacts();
           break;
         }
+        case 'debug-toggle': {
+          this.toggleDebugPanel();
+          break;
+        }
+        case 'debug-close': {
+          if (this.debugEnabled) {
+            this.audio.play('uiBack');
+            this.closeDebugPanel();
+          }
+          break;
+        }
+        case 'debug-attr': {
+          this.handleDebugAttr(target);
+          break;
+        }
+        case 'debug-grant-artifact': {
+          this.handleDebugGrantArtifact();
+          break;
+        }
+        case 'debug-summon-enemy': {
+          this.handleDebugSummonEnemy();
+          break;
+        }
+        case 'debug-save-group': {
+          this.handleDebugSaveGroup();
+          break;
+        }
+        case 'debug-summon-group': {
+          const groupId = target.dataset.groupId;
+          if (groupId) this.handleDebugSummonGroup(groupId);
+          break;
+        }
+        case 'debug-delete-group': {
+          const groupId = target.dataset.groupId;
+          if (groupId) this.handleDebugDeleteGroup(groupId);
+          break;
+        }
         default:
           break;
       }
     });
+    this.uiRoot.addEventListener('change', (ev) => {
+      if (!this.debugEnabled) return;
+      const target = ev.target;
+      if (!(target instanceof HTMLSelectElement)) return;
+      if (target.dataset.debugSelect === 'artifact') {
+        this.debugSelectedArtifact = (target.value || null) as ArtifactId | null;
+      } else if (target.dataset.debugSelect === 'enemy' && isValidEnemyKind(target.value)) {
+        this.debugSelectedEnemy = target.value;
+      }
+    });
+  }
+
+  private toggleDebugPanel(): void {
+    if (!this.debugEnabled || this.screen !== 'game' || !this.hud) return;
+    if (this.debugOpen) {
+      this.audio.play('uiBack');
+      this.closeDebugPanel();
+    } else {
+      this.audio.play('uiClick');
+      this.debugOpen = true;
+      this.renderDebugPanel();
+    }
+  }
+
+  private closeDebugPanel(): void {
+    this.debugOpen = false;
+    this.debugPanel?.remove();
+    this.debugPanel = null;
+    this.debugArtifactSig = '';
+  }
+
+  private ensureDebugSelections(): void {
+    const player = this.game.player;
+    if (!player) return;
+    const unowned = ARTIFACT_LIST.filter((art) => !player.artifacts.includes(art.id));
+    if (!this.debugSelectedArtifact || !unowned.some((art) => art.id === this.debugSelectedArtifact)) {
+      this.debugSelectedArtifact = unowned[0]?.id ?? null;
+    }
+    if (!isValidEnemyKind(this.debugSelectedEnemy)) this.debugSelectedEnemy = 'slime';
+  }
+
+  private renderDebugPanel(preserveScroll = false): void {
+    if (!this.debugEnabled || !this.debugOpen || this.screen !== 'game' || !this.hud || !this.game.player) return;
+    this.ensureDebugSelections();
+    const previousScroll = preserveScroll
+      ? (this.debugPanel?.querySelector<HTMLElement>('.debug-panel-scroll')?.scrollTop ?? 0)
+      : 0;
+    if (!this.debugPanel) {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'debug-panel-anchor';
+      // Клавиши в панели не должны управлять героем или ставить игру на паузу.
+      wrapper.addEventListener('keydown', (ev) => {
+        if (ev.code === 'F2') {
+          ev.preventDefault();
+          this.toggleDebugPanel();
+        }
+        ev.stopPropagation();
+      });
+      this.debugPanel = wrapper;
+      this.uiRoot.appendChild(wrapper);
+    }
+    const g = this.game;
+    this.debugPanel.innerHTML = debugPanelTemplate({
+      attrs: g.player.attrs,
+      artifacts: [...g.player.artifacts],
+      selectedArtifact: this.debugSelectedArtifact,
+      selectedEnemy: this.debugSelectedEnemy,
+      livingCount: g.debugLivingEnemyKinds().length,
+      groups: this.debugGroups,
+    });
+    this.debugArtifactSig = g.player.artifacts.join(',');
+    if (preserveScroll) {
+      const scroll = this.debugPanel.querySelector<HTMLElement>('.debug-panel-scroll');
+      if (scroll) scroll.scrollTop = previousScroll;
+    }
+  }
+
+  /** Точечно обновляет живые значения панели (атрибуты, число врагов), не перерисовывая её целиком. */
+  private syncDebugPanelLive(): void {
+    if (!this.debugEnabled || !this.debugOpen || !this.debugPanel || this.screen !== 'game' || !this.game.player) return;
+    const g = this.game;
+    const player = g.player;
+    if (player.artifacts.join(',') !== this.debugArtifactSig) {
+      this.renderDebugPanel(true);
+      return;
+    }
+    for (const attr of ATTR_LIST) {
+      const val = player.attrs[attr.id];
+      const valEl = this.debugPanel.querySelector<HTMLElement>(`[data-debug-attr-value="${attr.id}"]`);
+      if (valEl && valEl.textContent !== String(val)) valEl.textContent = String(val);
+      const minus = this.debugPanel.querySelector<HTMLButtonElement>(
+        `[data-action="debug-attr"][data-attr="${attr.id}"][data-delta="-1"]`,
+      );
+      const plus = this.debugPanel.querySelector<HTMLButtonElement>(
+        `[data-action="debug-attr"][data-attr="${attr.id}"][data-delta="1"]`,
+      );
+      if (minus) minus.disabled = val <= ATTR_MIN;
+      if (plus) plus.disabled = val >= ATTR_MAX;
+    }
+    const living = g.debugLivingEnemyKinds().length;
+    const saveBtn = this.debugPanel.querySelector<HTMLButtonElement>('[data-action="debug-save-group"]');
+    if (saveBtn) saveBtn.disabled = living === 0;
+    const label = this.debugPanel.querySelector<HTMLElement>('[data-debug-save-label]');
+    if (label) label.textContent = `Сохранить группу (${living})`;
+  }
+
+  private handleDebugAttr(target: HTMLElement): void {
+    if (!this.debugEnabled || this.screen !== 'game' || !this.game.player) return;
+    const attr = target.dataset.attr as AttrId | undefined;
+    const delta = Number(target.dataset.delta);
+    if (!attr || !(attr in ATTR_DEFS) || !Number.isFinite(delta)) return;
+    this.audio.play('uiClick');
+    this.game.debugSetAttribute(attr, this.game.player.attrs[attr] + delta);
+    this.renderDebugPanel(true);
+  }
+
+  private handleDebugGrantArtifact(): void {
+    if (!this.debugEnabled || this.screen !== 'game' || !this.game.player) return;
+    this.ensureDebugSelections();
+    if (!this.debugSelectedArtifact) return;
+    this.audio.play('uiClick');
+    if (this.game.grantArtifact(this.debugSelectedArtifact, 'level')) {
+      this.debugSelectedArtifact = null;
+      this.debugArtifactSig = ''; // заставим панель обновить список
+    }
+    this.renderDebugPanel(true);
+  }
+
+  private handleDebugSummonEnemy(): void {
+    if (!this.debugEnabled || this.screen !== 'game' || !this.game.player) return;
+    this.audio.play('uiClick');
+    this.game.debugSummonEnemies([this.debugSelectedEnemy]);
+    this.renderDebugPanel(true);
+  }
+
+  private handleDebugSaveGroup(): void {
+    if (!this.debugEnabled || this.screen !== 'game' || !this.game.player) return;
+    const kinds = this.game.debugLivingEnemyKinds();
+    if (kinds.length === 0) return;
+    const enemies = summarizeEnemyKinds(kinds);
+    if (enemies.length === 0) return;
+    const usedNames = new Set(this.debugGroups.map((group) => group.name));
+    let num = this.debugGroups.length + 1;
+    while (usedNames.has(`Группа ${num}`)) num++;
+    const id = `group-${Date.now().toString(36)}-${this.debugGroupSeq++}`;
+    this.debugGroups.push({ id, name: `Группа ${num}`, enemies });
+    if (this.debugGroups.length > DEBUG_GROUP_LIMIT) {
+      this.debugGroups.splice(0, this.debugGroups.length - DEBUG_GROUP_LIMIT);
+    }
+    this.saveDebugGroups();
+    this.audio.play('uiClick');
+    this.renderDebugPanel(true);
+  }
+
+  private handleDebugSummonGroup(groupId: string): void {
+    if (!this.debugEnabled || this.screen !== 'game' || !this.game.player) return;
+    const group = this.debugGroups.find((item) => item.id === groupId);
+    if (!group) return;
+    this.audio.play('uiClick');
+    this.game.debugSummonEnemies(expandEnemyGroup(group.enemies));
+    this.renderDebugPanel(true);
+  }
+
+  private handleDebugDeleteGroup(groupId: string): void {
+    if (!this.debugEnabled) return;
+    const before = this.debugGroups.length;
+    this.debugGroups = this.debugGroups.filter((group) => group.id !== groupId);
+    if (this.debugGroups.length === before) return;
+    this.audio.play('uiBack');
+    this.saveDebugGroups();
+    this.renderDebugPanel(true);
   }
 
   private pickAttr(attr: AttrId): void {
@@ -528,6 +773,7 @@ export class App {
   // ── Экраны ─────────────────────────────────────────────────────────────────
 
   private setScreen(screen: Screen): void {
+    if (screen !== 'game') this.closeDebugPanel();
     this.screen = screen;
     this.uiRoot.dataset.screen = screen;
     document.body.dataset.screen = screen;
@@ -614,11 +860,14 @@ export class App {
     this.lastResult = null;
     this.lastNewRecord = false;
     this.audio.setDucked(false);
+    this.closeDebugPanel();
+    this.debugSelectedArtifact = null;
+    this.debugSelectedEnemy = 'slime';
     this.setScreen('game');
     this.host.innerHTML = '';
     // Сначала запускаем игру (события баннеров уйдут в toast-layer), затем строим HUD
     this.game.startRun({ heroId, mode });
-    const hud = new HudController(this.host, this.game);
+    const hud = new HudController(this.host, this.game, this.debugEnabled);
     this.hud = hud;
     hud.setSoundState(this.musicEnabled, this.soundEnabled);
     hud.update();
@@ -656,6 +905,7 @@ export class App {
       musicEnabled: this.musicEnabled,
       soundEnabled: this.soundEnabled,
       artifacts: [...g.player.artifacts],
+      debug: this.debugEnabled,
     });
   }
 
@@ -758,6 +1008,10 @@ export class App {
 
   private loop = (time: number): void => {
     if (this.screen === 'game' && this.hud) this.hud.update();
+    if (this.screen === 'game' && this.debugOpen && time - this.lastDebugSyncAt >= 150) {
+      this.lastDebugSyncAt = time;
+      this.syncDebugPanelLive();
+    }
     this.animatePortraits(time);
     requestAnimationFrame(this.loop);
   };

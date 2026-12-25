@@ -27,6 +27,16 @@ import type {
 
 export const CORE_THRESHOLDS = [3, 6, 10] as const;
 
+/** Доля максимального HP, которую щит «Стылой крови» Вьюги теряет за секунду. */
+export const VYUGA_COLD_SHIELD_DECAY_BASE = 0.25;
+/** Каждый достигнутый порог Живучести (3/6/10) снижает таяние щита на 5 п.п. */
+export const VYUGA_COLD_SHIELD_DECAY_PER_THRESHOLD = 0.05;
+
+export function vyugaColdBloodDecayFraction(vitality: number): number {
+  const reached = CORE_THRESHOLDS.filter((threshold) => vitality >= threshold).length;
+  return Math.max(0, VYUGA_COLD_SHIELD_DECAY_BASE - VYUGA_COLD_SHIELD_DECAY_PER_THRESHOLD * reached);
+}
+
 export const ATTR_DEFS: Record<AttrId, AttrDef> = {
   power: {
     id: 'power',
@@ -102,6 +112,14 @@ export const ATTR_DEFS: Record<AttrId, AttrDef> = {
 
 export const ATTR_LIST: AttrDef[] = ATTR_IDS.map((id) => ATTR_DEFS[id]);
 export const CORE_ATTR_LIST: AttrDef[] = ATTR_LIST;
+
+/** Текст «за очко» для карточек повышения уровня с учётом особенностей героя. */
+export function getAttrPerPoint(heroId: HeroId, attrId: AttrId): string {
+  if (heroId === 'vyuga' && attrId === 'vitality') {
+    return '+2,5 макс. HP, регенерация фиксирована (1 HP/с)';
+  }
+  return ATTR_DEFS[attrId].perPoint;
+}
 
 export { heroAbilityCount };
 
@@ -399,6 +417,8 @@ export function deriveStats(
     }
 
     case 'vyuga': {
+      // Вьюга сразу пробивает льдинками одного врага; «Ледяное шило» добавляет ещё один
+      stats.pierce += 1;
       if (p >= 3) {
         stats.pierce += 1;
         stats.damageMult *= 1.1;
@@ -693,7 +713,12 @@ export function deriveStats(
   stats.statusDurationBonus = Math.max(0, Math.min(0.8, stats.statusDurationBonus));
   stats.slowPower = Math.max(0, Math.min(0.35, stats.slowPower));
 
-  stats.maxHp = Math.round((hero.baseHp + 10 * (v - 1)) * maxHpMult * (stats.phoenix ? 1.25 : 1));
+  // «Стылая кровь» Вьюги: регенерация всегда ровно 1 HP/с, модификаторы её не меняют
+  if (hero.id === 'vyuga') stats.regen = 1;
+
+  // У Вьюги Живучесть даёт меньше здоровья: +2.5 за очко вместо +10
+  const hpPerVitality = hero.id === 'vyuga' ? 2.5 : 10;
+  stats.maxHp = Math.round((hero.baseHp + hpPerVitality * (v - 1)) * maxHpMult * (stats.phoenix ? 1.25 : 1));
   return stats;
 }
 

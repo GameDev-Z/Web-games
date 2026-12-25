@@ -703,18 +703,21 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
         if (d <= hitDist || enemy.timer <= 0) {
           if (d <= hitDist + 12) {
             game.damagePlayer(enemy.damage * 0.8, enemy.x, enemy.y, 'poison', `enemy:${enemy.id}`);
-            game.inflictPlayerPoison(enemy.baseDamage * 0.4, 3.2);
-            game.fx.ring(p.x, p.y, 46, 0.32, '#b9ef5a', 4);
-            game.fx.burst(p.x, p.y, 10, {
-              colors: ['#b9ef5a', '#9b7bff', '#ffffff'],
-              speedMin: 30,
-              speedMax: 130,
-              sizeMin: 3,
-              sizeMax: 6,
-              lifeMin: 0.2,
-              lifeMax: 0.45,
-              shape: 'dot',
-            });
+            // Отравление — эффект, требующий урона: при полном поглощении щитом его нет
+            if (game.lastPlayerDamageHp > 0) {
+              game.inflictPlayerPoison(enemy.baseDamage * 0.4, 3.2);
+              game.fx.ring(p.x, p.y, 46, 0.32, '#b9ef5a', 4);
+              game.fx.burst(p.x, p.y, 10, {
+                colors: ['#b9ef5a', '#9b7bff', '#ffffff'],
+                speedMin: 30,
+                speedMax: 130,
+                sizeMin: 3,
+                sizeMax: 6,
+                lifeMin: 0.2,
+                lifeMax: 0.45,
+                shape: 'dot',
+              });
+            }
           }
           enemy.state = 'retreat';
           enemy.timer = 1.5;

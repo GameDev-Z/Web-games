@@ -2368,3 +2368,252 @@ kbd {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 
+
+/* ── Отладочная панель (только npm run dev) ──────────────────────────────── */
+
+.icon-btn--debug {
+  background: linear-gradient(180deg, #ffb3c7, #ff6b8b);
+  color: #2a0f23;
+  border-color: var(--ink);
+  box-shadow: 0 3px 0 var(--ink);
+}
+.debug-panel-anchor { position: absolute; inset: 0; pointer-events: none; z-index: 70; }
+.debug-panel {
+  position: absolute;
+  top: 110px;
+  right: 15px;
+  width: 344px;
+  max-height: calc(100vh - 135px);
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  overflow: hidden;
+  color: var(--cream);
+  font-family: var(--font-body);
+  background: linear-gradient(180deg, rgba(32, 30, 74, 0.97), rgba(15, 15, 40, 0.97));
+  border: 2.5px solid rgba(255, 143, 199, 0.55);
+  border-radius: 18px;
+  box-shadow: 0 6px 0 rgba(7, 8, 26, 0.7), 0 18px 42px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+}
+.debug-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px 9px 13px;
+  border-bottom: 1.5px solid rgba(255, 244, 214, 0.12);
+  background: rgba(9, 9, 29, 0.35);
+}
+.debug-panel-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 900; letter-spacing: 0.02em; }
+.debug-panel-title .ic { width: 17px; height: 17px; color: var(--pink); }
+.debug-panel-title b {
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ink);
+  background: var(--pink);
+  color: var(--ink);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+.debug-close {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 2px solid rgba(255, 244, 214, 0.2);
+  background: rgba(10, 10, 32, 0.55);
+  color: var(--cream);
+}
+.debug-close .ic { width: 15px; height: 15px; }
+.debug-panel-scroll { overflow-y: auto; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 11px; }
+.debug-section { display: flex; flex-direction: column; gap: 6px; }
+.debug-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: rgba(255, 244, 214, 0.55);
+}
+.debug-count {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 209, 92, 0.12);
+  color: var(--gold);
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+}
+.debug-attr-list { display: flex; flex-direction: column; gap: 5px; }
+.debug-attr-row {
+  display: grid;
+  grid-template-columns: 23px minmax(0, 1fr) 28px 28px 28px;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 5px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 244, 214, 0.08);
+  background: rgba(8, 8, 28, 0.4);
+}
+.debug-attr-ic {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border: 1.5px solid var(--ink);
+  background: var(--attr-color);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1;
+}
+.debug-attr-name { font-size: 11.5px; font-weight: 800; color: rgba(255, 244, 214, 0.86); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.debug-step {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 2px solid var(--ink);
+  background: #3a3874;
+  color: var(--cream);
+  font-size: 17px;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: 0 2px 0 var(--ink);
+}
+.debug-step:hover:not(:disabled) { background: #5552a0; }
+.debug-step:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+.debug-step:disabled { opacity: 0.3; cursor: not-allowed; }
+.debug-attr-val { text-align: center; font-family: var(--font-display); font-size: 15px; line-height: 1; color: var(--cream); font-variant-numeric: tabular-nums; }
+.debug-control-row { display: flex; gap: 6px; align-items: stretch; }
+.debug-select {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 8px;
+  border-radius: 11px;
+  border: 2px solid rgba(255, 244, 214, 0.2);
+  background: #10112b;
+  color: var(--cream);
+  font-size: 12px;
+  font-weight: 800;
+}
+.debug-select option, .debug-select optgroup { background: #10112b; color: var(--cream); }
+.debug-select:disabled { opacity: 0.45; }
+.debug-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 2px solid var(--ink);
+  background: #3a3874;
+  color: var(--cream);
+  font-size: 11.5px;
+  font-weight: 900;
+  line-height: 1.15;
+  box-shadow: 0 3px 0 var(--ink);
+  white-space: nowrap;
+}
+.debug-btn--primary { background: linear-gradient(180deg, #ffe680, #ffb23e); color: var(--ink); }
+.debug-btn--wide { width: 100%; white-space: normal; }
+.debug-btn:hover:not(:disabled) { filter: brightness(1.08); }
+.debug-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+.debug-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.debug-hint { margin: 0; font-size: 10.5px; line-height: 1.36; font-weight: 600; color: rgba(255, 244, 214, 0.52); }
+.debug-groups { display: flex; flex-direction: column; gap: 6px; }
+.debug-empty { margin: 0; font-size: 11px; line-height: 1.35; color: rgba(255, 244, 214, 0.45); }
+.debug-group { display: flex; gap: 5px; align-items: stretch; }
+.debug-group-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  text-align: left;
+  border-radius: 12px;
+  border: 2px solid rgba(255, 244, 214, 0.18);
+  background: rgba(10, 10, 34, 0.62);
+  color: var(--cream);
+  box-shadow: 0 3px 0 rgba(7, 8, 26, 0.5);
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+.debug-group-main:hover { border-color: var(--gold); background: rgba(36, 33, 82, 0.8); }
+.debug-group-main:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(7, 8, 26, 0.5); }
+.debug-group-name { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 900; }
+.debug-group-name .ic { width: 14px; height: 14px; color: var(--pink); }
+.debug-group-comp { display: flex; flex-wrap: wrap; gap: 4px; }
+.debug-group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 244, 214, 0.14);
+  background: rgba(7, 8, 24, 0.5);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: rgba(255, 244, 214, 0.82);
+}
+.debug-group-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--dc); box-shadow: 0 0 5px var(--dc); }
+.debug-group-del {
+  flex: 0 0 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  border: 2px solid rgba(255, 143, 143, 0.35);
+  background: rgba(62, 20, 40, 0.7);
+  color: #ff9cb0;
+  box-shadow: 0 3px 0 rgba(7, 8, 26, 0.5);
+}
+.debug-group-del .ic { width: 15px; height: 15px; }
+.debug-owned-artifacts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.debug-owned-artifact {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  border: 1.5px solid var(--art-color);
+  background: rgba(7, 8, 24, 0.55);
+  font-size: 14px;
+  line-height: 1;
+}
+.pause-debug-btn kbd { margin-left: 2px; }
+
+@media (max-width: 720px) {
+  .debug-panel { top: 76px; right: 10px; left: 10px; width: auto; max-height: calc(100vh - 100px); }
+}
+
+/* ── Щит на полоске здоровья ─────────────────────────────────────────────── */
+
+.bar--hp .bar-fill { z-index: 1; }
+.bar--hp .bar-shield {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-radius: 999px;
+  pointer-events: none;
+  transition: width 0.12s linear, opacity 0.2s ease;
+}
+.bar--hp .bar-shield--light {
+  z-index: 2;
+  background: linear-gradient(90deg, rgba(105, 200, 255, 0.92), rgba(165, 238, 255, 0.62));
+  box-shadow: 0 0 10px rgba(105, 200, 255, 0.95), inset 0 0 6px rgba(255, 255, 255, 0.42);
+  mix-blend-mode: screen;
+}
+.bar--hp .bar-shield--deep {
+  z-index: 3;
+  background: linear-gradient(90deg, rgba(30, 117, 255, 0.96), rgba(77, 185, 255, 0.9));
+  box-shadow: 0 0 13px rgba(47, 155, 255, 0.95), inset 0 0 5px rgba(255, 255, 255, 0.45);
+}
+.bar--hp .bar-text { z-index: 4; }

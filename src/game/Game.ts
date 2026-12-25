@@ -39,7 +39,7 @@ import {
 } from './render/primitives';
 import { angleDiff, clamp, lerp, RNG } from './rng';
 import { drawEnemyArt } from './render/enemyArt';
-import { deriveStats, getNewlyUnlockedAbilities, getUnlockedAbilityIds, rollLevelUpChoices, xpRequired, allAttrsMaxed } from './upgrades';
+import { deriveStats, getNewlyUnlockedAbilities, getUnlockedAbilityIds, rollLevelUpChoices, xpRequired, allAttrsMaxed, vyugaColdBloodDecayFraction } from './upgrades';
 import { HERO_ABILITY_MAP } from './heroAbilities';
 import type { ArtifactId, BonePile, ElementId } from './types';
 import type {
@@ -73,6 +73,7 @@ import type {
 import { getEnemyDef, createEnemy, updateEnemyAI, handleEnemyDeath, BOSS_DEF, ENEMY_DEFS, MINIBOSS_DEFS } from './enemies';
 import { ARTIFACT_LIST, artifactChoices, artifactPotency, getArtifact } from './artifacts';
 import { bossChargeTarget } from './bossAI';
+import { clampDebugAttr, DEV_MODE, isValidEnemyKind } from './debug';
 import {
   MINIBOSS_ROTATION,
   STORY_WAVES,
@@ -166,6 +167,10 @@ export class Game {
   kills = 0;
   damageDealt = 0;
   damageTaken = 0;
+  /** Сколько урона последний вызов damagePlayer нанёс по HP (0, если всё поглотил щит) */
+  lastPlayerDamageHp = 0;
+  /** Сколько урона последний вызов damagePlayer поглотил щитом */
+  lastPlayerDamageAbsorbed = 0;
   bossKills = 0;
   score = 0;
   /** Бонусные очки за артефакты, полученные после сбора всех 20 */
@@ -455,6 +460,7 @@ export class Game {
       barrierHp: 0,
       barrierMax: 0,
       barrierFlash: 0,
+      coldShieldHp: 0,
       hasteUntil: 0,
       hasteFactor: 1,
       damageSources: [],
@@ -543,10 +549,12 @@ export class Game {
       }
       // Мгновенные эффекты при открытии порога
       if (ability.attr === 'vitality' && ability.threshold === 3) {
-        p.hp = Math.min(nextStats.maxHp, p.hp + nextStats.maxHp * 0.25);
-        this.fx.ring(p.x, p.y, 110, 0.55, '#8fe07a', 7);
-        this.fx.burst(p.x, p.y, 22, { colors: ['#8fe07a', '#fff4d6', '#5fe3c0'], speedMin: 50, speedMax: 190, shape: 'leaf' });
-        this.fx.floater(p.x, p.y - 62, '+25% HP', '#8fe07a', 23, true);
+        if (this.hero.id !== 'vyuga') {
+          p.hp = Math.min(nextStats.maxHp, p.hp + nextStats.maxHp * 0.25);
+          this.fx.ring(p.x, p.y, 110, 0.55, '#8fe07a', 7);
+          this.fx.burst(p.x, p.y, 22, { colors: ['#8fe07a', '#fff4d6', '#5fe3c0'], speedMin: 50, speedMax: 190, shape: 'leaf' });
+          this.fx.floater(p.x, p.y - 62, '+25% HP', '#8fe07a', 23, true);
+        }
       } else if (ability.attr === 'arcana' && ability.threshold === 6) {
         p.starfallTimer = 1.2;
       } else if (ability.attr === 'arcana' && ability.threshold === 10) {
@@ -667,6 +675,8 @@ export class Game {
     if (p.hp > 0 && p.hp < this.stats.maxHp) {
       p.hp = Math.min(this.stats.maxHp, p.hp + this.stats.regen * dt);
     }
+    // Щит «Стылой крови» Вьюги тает на 2 единицы в секунду
+    if (this.hero.id === 'vyuga') this.updateColdBloodShield(dt);
     // Отравление героя (паук): периодический урон
     if (p.hp > 0 && this.time < p.poisonUntil) {
       p.poisonTick -= dt;
@@ -891,7 +901,7 @@ export class Game {
       radius: 22,
       life: 2.0,
       maxLife: 2.0,
-      damage: this.hero.attackDamage * stats.damageMult,
+      damage: 20 * stats.damageMult,
       tauntRadius: 300,
     };
     this.iceClones.push(clone);
@@ -910,7 +920,7 @@ export class Game {
 
   private explodeIceClone(clone: IceClone): void {
     const stats = this.stats;
-    const radius = 130 * Math.sqrt(stats.areaMult);
+    const radius = 200 * Math.sqrt(stats.areaMult);
     this.fx.ring(clone.x, clone.y, radius, 0.5, '#8fe0ff', 10, false, 22);
     this.fx.ring(clone.x, clone.y, radius * 0.65, 0.35, '#ffffff', 5, false, 14);
     this.fx.burst(clone.x, clone.y, 24, {
@@ -1660,9 +1670,10 @@ export class Game {
     switch (pulse.kind) {
       case 'barrier': {
         const shield = Math.round(stats.maxHp * (pulse.amount ?? 0.15));
+        const normalShield = this.getNormalShieldHp();
         p.barrierMax = Math.max(p.barrierMax, shield);
-        if (p.barrierHp < shield) {
-          p.barrierHp = shield;
+        if (normalShield < shield) {
+          p.barrierHp = this.getColdShieldHp() + shield;
           this.fx.ring(p.x, p.y, 62, 0.4, color, 6, false, 12);
           this.fx.burst(p.x, p.y, 12, {
             colors: [color, '#ffffff'],
@@ -1737,10 +1748,10 @@ export class Game {
       }
       case 'heal': {
         const amount = Math.round(stats.maxHp * (pulse.amount ?? 0.08));
-        if (p.hp < stats.maxHp) {
-          p.hp = Math.min(stats.maxHp, p.hp + amount);
+        const healed = this.healPlayer(amount);
+        if (healed > 0) {
           this.fx.ring(p.x, p.y, 58, 0.35, color, 5, false, 10);
-          this.fx.floater(p.x, p.y - 62, `+${amount} HP`, color, 21, true);
+          this.fx.floater(p.x, p.y - 62, `+${Math.round(healed)} HP`, color, 21, true);
         }
         break;
       }
@@ -1749,7 +1760,7 @@ export class Game {
         const dist = this.rng.range(38, 66);
         const gx = clamp(p.x + Math.cos(angle) * dist, PLAY_MIN_X, PLAY_MAX_X);
         const gy = clamp(p.y + Math.sin(angle) * dist, PLAY_MIN_Y, PLAY_MAX_Y);
-        const injured = p.hp < stats.maxHp * 0.7;
+        const injured = this.hero.id !== 'vyuga' && p.hp < stats.maxHp * 0.7;
         if (injured) {
           this.spawnPickup(gx, gy, 0, Math.round(stats.maxHp * (pulse.amount ?? 0.08)));
         } else {
@@ -1789,15 +1800,19 @@ export class Game {
       }
       case 'jackpot': {
         const roll = this.rng.int(0, 2);
-        if (roll === 0) {
+        const vyugaShieldInsteadOfHeal = roll === 0 && this.hero.id === 'vyuga';
+        if (roll === 0 && !vyugaShieldInsteadOfHeal) {
           const amount = Math.round(stats.maxHp * (pulse.amount ?? 0.1));
-          p.hp = Math.min(stats.maxHp, p.hp + amount);
-          this.fx.ring(p.x, p.y, 66, 0.4, '#8fe07a', 6, false, 10);
-          this.fx.floater(p.x, p.y - 62, `Лечение +${amount}`, '#8fe07a', 21, true);
-        } else if (roll === 1) {
+          const healed = this.healPlayer(amount);
+          if (healed > 0) {
+            this.fx.ring(p.x, p.y, 66, 0.4, '#8fe07a', 6, false, 10);
+            this.fx.floater(p.x, p.y - 62, `Лечение +${Math.round(healed)}`, '#8fe07a', 21, true);
+          }
+        } else if (roll === 1 || vyugaShieldInsteadOfHeal) {
           const shield = Math.round(stats.maxHp * (pulse.amount ?? 0.1) * 1.35);
+          const normalShield = this.getNormalShieldHp();
           p.barrierMax = Math.max(p.barrierMax, shield);
-          p.barrierHp = Math.min(p.barrierMax, Math.max(p.barrierHp, shield));
+          p.barrierHp = this.getColdShieldHp() + Math.min(p.barrierMax, Math.max(normalShield, shield));
           this.fx.ring(p.x, p.y, 66, 0.4, '#8fe9ff', 6, false, 10);
           this.fx.floater(p.x, p.y - 62, 'Щит!', '#8fe9ff', 21, true);
         } else {
@@ -1952,8 +1967,13 @@ export class Game {
     enemy.hp = Math.max(0, enemy.hp - amount);
     enemy.hitFlash = Math.max(enemy.hitFlash, opts.dot ? 0.06 : 0.18);
     this.damageDealt += dealt;
-    // Вампиризм (пассивка Клыка и артефакт «Кровавый кубок»)
-    if (!opts.dot && this.stats.lifesteal > 0 && this.player.hp > 0) {
+    // «Стылая кровь» Вьюги: ледяной урон даёт 1 щит за каждую пострадавшую цель
+    if (dealt > 0 && this.hero.id === 'vyuga') {
+      const frostHit = opts.dot ? primary === 'frost' : (portions.get('frost') ?? 0) > 0;
+      if (frostHit) this.addColdBloodShield(1);
+    }
+    // Вампиризм (пассивка Клыка и артефакт «Кровавый кубок»); Вьюге лечение недоступно
+    if (this.hero.id !== 'vyuga' && !opts.dot && this.stats.lifesteal > 0 && this.player.hp > 0) {
       const direct = opts.source === 'weapon' || opts.source === 'bladestorm' || opts.source === 'shatter';
       this.player.hp = Math.min(this.stats.maxHp, this.player.hp + dealt * this.stats.lifesteal * (direct ? 1 : 0.5));
     }
@@ -2343,7 +2363,7 @@ export class Game {
     this.stats = deriveStats(this.hero, p.attrs, p.artifacts, p.infusionChoices);
     const hpDiff = this.stats.maxHp - prevStats.maxHp;
     if (hpDiff > 0) p.hp += hpDiff;
-    if (id === 'giant_heart') p.hp += 25;
+    if (id === 'giant_heart') this.healPlayer(25);
     if (id === 'frost_beads') p.frostBeadsTimer = 0.6;
     p.hp = Math.min(p.hp, this.stats.maxHp);
     p.maxDashCharges = this.stats.dashCharges;
@@ -2485,7 +2505,7 @@ export class Game {
   /** Компенсация, когда все 20 артефактов уже собраны. */
   private grantOverflowReward(): void {
     const p = this.player;
-    p.hp = Math.min(this.stats.maxHp, p.hp + 25);
+    const healed = this.healPlayer(25);
     this.artifactBonus += 250;
     this.fx.ring(p.x, p.y, 130, 0.55, '#ffd15c', 8, false, 18);
     this.fx.burst(p.x, p.y, 24, {
@@ -2498,7 +2518,7 @@ export class Game {
       lifeMax: 0.8,
       shape: 'star',
     });
-    this.fx.floater(p.x, p.y - 64, '+25 HP · +250', '#8fe07a', 23, true);
+    this.fx.floater(p.x, p.y - 64, healed > 0 ? '+25 HP · +250' : '+250', healed > 0 ? '#8fe07a' : '#ffd15c', 23, true);
     this.sfx('artifact');
     this.emit('artifact', { artifact: null, source: 'overflow', count: p.artifacts.length });
   }
@@ -2792,6 +2812,71 @@ export class Game {
     this.fx.ring(p.x, p.y, 46, 0.35, '#b9ef5a', 4);
   }
 
+  /** Лечит героя. Для Вьюги единственное лечение — врождённая регенерация 1 HP/с. */
+  private healPlayer(amount: number): number {
+    const p = this.player;
+    if (!p || p.hp <= 0 || amount <= 0) return 0;
+    if (this.hero.id === 'vyuga') return 0;
+    const before = p.hp;
+    p.hp = Math.min(this.stats.maxHp, p.hp + amount);
+    return p.hp - before;
+  }
+
+  private getColdShieldHp(): number {
+    const p = this.player;
+    if (!p) return 0;
+    return Math.max(0, Math.min(p.coldShieldHp, p.barrierHp));
+  }
+
+  private getNormalShieldHp(): number {
+    const p = this.player;
+    if (!p) return 0;
+    return Math.max(0, p.barrierHp - this.getColdShieldHp());
+  }
+
+  /** Если щит выставлен напрямую в barrierHp сверх обычного барьера, считаем его «Стылой кровью». */
+  private normalizeColdShieldOverflow(): void {
+    const p = this.player;
+    if (!p) return;
+    const normalLimit = Math.max(0, p.barrierMax);
+    if (p.coldShieldHp <= 0 && p.barrierHp > normalLimit) {
+      const cap = this.stats.maxHp * 2;
+      const coldPart = Math.min(p.barrierHp - normalLimit, cap);
+      p.coldShieldHp = coldPart;
+      p.barrierHp = normalLimit + coldPart;
+    }
+  }
+
+  /** Добавляет щит «Стылой крови» Вьюги (максимум 200% максимального HP). */
+  private addColdBloodShield(amount: number): void {
+    if (this.hero.id !== 'vyuga') return;
+    const p = this.player;
+    if (!p || p.hp <= 0) return;
+    this.normalizeColdShieldOverflow();
+    const cap = this.stats.maxHp * 2;
+    const normal = this.getNormalShieldHp();
+    const currentCold = this.getColdShieldHp();
+    const nextCold = Math.min(cap, currentCold + amount);
+    p.coldShieldHp = nextCold;
+    p.barrierHp = normal + nextCold;
+  }
+
+  /** «Стылая кровь» тает на 30% максимального HP в секунду (пороги Живучести замедляют таяние). */
+  private updateColdBloodShield(dt: number): void {
+    const p = this.player;
+    if (!p) return;
+    this.normalizeColdShieldOverflow();
+    const cap = this.stats.maxHp * 2;
+    const normal = this.getNormalShieldHp();
+    const currentCold = this.getColdShieldHp();
+    const decay = this.stats.maxHp * vyugaColdBloodDecayFraction(p.attrs.vitality) * dt;
+    const nextCold = Math.max(0, Math.min(cap, currentCold - decay));
+    if (nextCold !== currentCold || p.coldShieldHp !== currentCold) {
+      p.coldShieldHp = nextCold;
+      p.barrierHp = normal + nextCold;
+    }
+  }
+
   damagePlayer(
     rawDamage: number,
     fromX?: number,
@@ -2799,6 +2884,8 @@ export class Game {
     element: ElementId = 'physical',
     sourceId?: string,
   ): number {
+    this.lastPlayerDamageHp = 0;
+    this.lastPlayerDamageAbsorbed = 0;
     if (this.state !== 'running') return 0;
     const p = this.player;
     // Глобальная неуязвимость остаётся только у рывка/возрождения/старта
@@ -2814,18 +2901,65 @@ export class Game {
     }
     incoming = Math.max(1, incoming);
 
-    // Щит от способностей Стойкости поглощает урон до HP
+    // Щит (обычные барьеры и «Стылая кровь») поглощает урон до HP
     let remaining = incoming;
     let absorbed = 0;
+    if (this.hero.id === 'vyuga') this.normalizeColdShieldOverflow();
     if (p.barrierHp > 0) {
-      absorbed = Math.min(p.barrierHp, remaining);
-      p.barrierHp -= absorbed;
-      remaining -= absorbed;
-      p.barrierFlash = 1;
-      this.fx.ring(p.x, p.y, 46, 0.3, '#8fe9ff', 4);
-      this.fx.floater(p.x, p.y - 84, `Щит ${Math.round(absorbed)}`, '#8fe9ff', 20, false);
+      const totalShield = Math.max(0, p.barrierHp);
+      const coldBefore = Math.min(Math.max(0, p.coldShieldHp), totalShield);
+      const normalBefore = totalShield - coldBefore;
+      let coldAfter = coldBefore;
+      let normalAfter = normalBefore;
+      let shieldLost = 0;
+
+      // Сначала расходуется щит «Стылой крови»
+      if (coldBefore > 0 && remaining > 0) {
+        if (element === 'fire') {
+          // Огонь бьёт по «Стылой крови» втрое:
+          // часть X/3 сбивает щит (нанося X урона), остаток идёт дальше без утроения.
+          const breakInput = coldBefore / 3;
+          if (remaining > breakInput + 1e-9) {
+            remaining -= breakInput;
+            absorbed += breakInput;
+            shieldLost += coldBefore;
+            coldAfter = 0;
+          } else {
+            const coldDamage = remaining * 3;
+            coldAfter = Math.max(0, coldBefore - coldDamage);
+            shieldLost += coldBefore - coldAfter;
+            absorbed += remaining;
+            remaining = 0;
+          }
+        } else {
+          const coldAbsorbed = Math.min(coldBefore, remaining);
+          coldAfter = coldBefore - coldAbsorbed;
+          shieldLost += coldAbsorbed;
+          absorbed += coldAbsorbed;
+          remaining -= coldAbsorbed;
+        }
+      }
+
+      // Обычный барьер поглощает остаток без утроения
+      if (remaining > 0 && normalAfter > 0) {
+        const normalAbsorbed = Math.min(normalAfter, remaining);
+        normalAfter -= normalAbsorbed;
+        shieldLost += normalAbsorbed;
+        absorbed += normalAbsorbed;
+        remaining -= normalAbsorbed;
+      }
+
+      p.coldShieldHp = coldAfter;
+      p.barrierHp = Math.max(0, coldAfter + normalAfter);
+      this.lastPlayerDamageAbsorbed = absorbed;
+      if (shieldLost > 0) {
+        p.barrierFlash = 1;
+        this.fx.ring(p.x, p.y, 46, 0.3, '#8fe9ff', 4);
+        this.fx.floater(p.x, p.y - 84, `Щит ${Math.round(shieldLost)}`, '#8fe9ff', 20, false);
+      }
       if (p.barrierHp <= 0.001) {
         p.barrierHp = 0;
+        p.coldShieldHp = 0;
         this.fx.burst(p.x, p.y, 12, {
           colors: ['#bdf3ff', '#8fe9ff', '#ffffff'],
           speedMin: 50,
@@ -2844,6 +2978,7 @@ export class Game {
     }
 
     const amount = remaining;
+    this.lastPlayerDamageHp = amount;
     p.hp -= amount;
     this.damageTaken += amount;
     // Получение урона больше не даёт глобальных фреймов неуязвимости:
@@ -3319,7 +3454,7 @@ export class Game {
     } else {
       // В бесконечном режиме следующий босс придёт не раньше чем через 35 секунд
       this.endlessBossTimer = Math.max(this.endlessBossTimer, this.time + 35);
-      this.player.hp = Math.min(this.stats.maxHp, this.player.hp + 15);
+      this.healPlayer(15);
       // Убийство Пожирателя Сумрака не убивает остальных мобов и минибоссов на карте:
       // они продолжают бой. Живой минибосс остаётся в bossbar и должен быть добит отдельно;
       // инвариант в updateRun очистит ссылку, когда он действительно погибнет.
@@ -3411,7 +3546,7 @@ export class Game {
           const dealt = this.damagePlayer(dmg, enemy.x, enemy.y, enemy.element, `enemy:${enemy.id}`);
           if (dealt > 0) {
             enemy.attackCd = enemy.isBoss ? 0.8 : enemy.isMiniboss ? 0.9 : 0.85;
-            if (this.stats.contactThorns > 0) {
+            if (this.lastPlayerDamageHp > 0 && this.stats.contactThorns > 0) {
               this.damageEnemy(enemy, this.stats.contactThorns, p.x, p.y, {
                 source: 'ability',
                 element: 'physical',
@@ -3503,16 +3638,19 @@ export class Game {
             const dealt = this.damagePlayer(pr.damage, pr.x - pr.vx * 0.05, pr.y - pr.vy * 0.05, pr.element, `projectile:${pr.id}`);
             hit = dealt > 0;
             if (hit) {
-              if (pr.slowFactor !== undefined && pr.slowDuration) {
-                this.applyPlayerSlow(pr.slowFactor, pr.slowDuration);
-              }
-              if (pr.stunDuration && pr.stunDuration > 0) {
-                const stunDur = pr.stunDuration * (1 - clamp(this.stats.statusResist, 0, 0.75));
-                if (stunDur > 0) {
-                  p.stunUntil = Math.max(p.stunUntil, this.time + stunDur);
-                  p.dashTime = 0;
-                  this.fx.floater(p.x, p.y - 74, 'ОЦЕПЕНЕНИЕ!', '#eaf6ff', 25, true);
-                  this.fx.ring(p.x, p.y, 56, 0.35, '#eaf6ff', 4);
+              // Статусы от снаряда срабатывают только если часть урона дошла до HP
+              if (this.lastPlayerDamageHp > 0) {
+                if (pr.slowFactor !== undefined && pr.slowDuration) {
+                  this.applyPlayerSlow(pr.slowFactor, pr.slowDuration);
+                }
+                if (pr.stunDuration && pr.stunDuration > 0) {
+                  const stunDur = pr.stunDuration * (1 - clamp(this.stats.statusResist, 0, 0.75));
+                  if (stunDur > 0) {
+                    p.stunUntil = Math.max(p.stunUntil, this.time + stunDur);
+                    p.dashTime = 0;
+                    this.fx.floater(p.x, p.y - 74, 'ОЦЕПЕНЕНИЕ!', '#eaf6ff', 25, true);
+                    this.fx.ring(p.x, p.y, 56, 0.35, '#eaf6ff', 4);
+                  }
                 }
               }
               this.fx.burst(pr.x, pr.y, 8, {
@@ -3708,7 +3846,7 @@ export class Game {
         this.addShake(b.source === 'shockwave' ? 8 : 4, 0.25);
         if (Math.hypot(p.x - b.x, p.y - b.y) <= b.radius + p.radius * 0.5) {
           const dealt = this.damagePlayer(b.damage, b.x, b.y, element, `blast:${b.id}`);
-          if (dealt > 0 && b.slowFactor !== undefined && b.slowDuration) {
+          if (dealt > 0 && this.lastPlayerDamageHp > 0 && b.slowFactor !== undefined && b.slowDuration) {
             this.applyPlayerSlow(b.slowFactor, b.slowDuration);
           }
         }
@@ -3787,8 +3925,8 @@ export class Game {
         }
         this.sfx('pickup');
         this.gainXp(pk.value * stats.xpMult);
-        if (pk.heal > 0) p.hp = Math.min(stats.maxHp, p.hp + pk.heal);
-        if (stats.pickupHeal > 0) p.hp = Math.min(stats.maxHp, p.hp + stats.pickupHeal);
+        if (pk.heal > 0) this.healPlayer(pk.heal);
+        if (stats.pickupHeal > 0) this.healPlayer(stats.pickupHeal);
         p.pickupFlash = 0.22;
         this.fx.burst(p.x, p.y, 3, {
           colors: [pk.heal > 0 ? '#8fe07a' : stats.pickupHeal > 0 ? '#8fe07a' : '#7ef0ff', '#ffffff'],
@@ -4112,8 +4250,9 @@ export class Game {
             ghost,
           });
           ctx.restore();
-          // Щит от способностей Стойкости
-          if (p.barrierHp > 0) {
+          // Щит (способности Стойкости и «Стылая кровь» Вьюги)
+          const totalShield = Math.max(0, p.barrierHp);
+          if (totalShield > 0) {
             const shieldPulse = 0.5 + Math.sin(t * 6) * 0.5;
             ctx.save();
             ctx.globalAlpha = 0.18 + p.barrierFlash * 0.35 + shieldPulse * 0.06;
@@ -4128,6 +4267,20 @@ export class Game {
             ctx.stroke();
             ctx.setLineDash([]);
             ctx.restore();
+            // Щит превысил максимальное HP — вокруг героя появляется насыщенный синий круг.
+            // Выше 200% максимального HP визуал не усиливается.
+            if (totalShield > this.stats.maxHp) {
+              ctx.save();
+              ctx.globalAlpha = 0.82 + p.barrierFlash * 0.18;
+              ctx.strokeStyle = p.barrierFlash > 0.2 ? '#e6f7ff' : '#2f9bff';
+              ctx.lineWidth = 4.5 + p.barrierFlash * 1.5;
+              ctx.shadowColor = '#2f9bff';
+              ctx.shadowBlur = 14;
+              ctx.beginPath();
+              ctx.arc(p.x, p.y - 4, 43 + p.barrierFlash * 2, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
           }
           // Ускорение от способностей Удачи
           if (this.time < p.hasteUntil) {
@@ -5256,6 +5409,132 @@ export class Game {
     ctx.fillRect(0, 0, w, h * 0.35);
   }
 
+  // ── Отладочный режим (только npm run dev) ─────────────────────────────────
+
+  /** Вручную задаёт уровень атрибута в отладочном режиме и пересчитывает статы. */
+  debugSetAttribute(attr: AttrId, value: number): boolean {
+    if (!DEV_MODE) return false;
+    const p = this.player;
+    if (!p || (this.state !== 'running' && this.state !== 'paused')) return false;
+    const nextValue = clampDebugAttr(value);
+    const oldValue = p.attrs[attr];
+    if (nextValue === oldValue) return false;
+
+    const prevStats = this.stats;
+    const prevAbilities = new Set(getUnlockedAbilityIds(this.hero.id, p.attrs));
+
+    // Физические герои на порогах Стихии получают стихийную часть оружия:
+    // в отладке выбираем первую свободную стихию автоматически, без модального окна.
+    if (attr === 'element' && (this.hero.id === 'iskra' || this.hero.id === 'bum' || this.hero.id === 'klyk')) {
+      for (const threshold of [3, 6, 10]) {
+        if (nextValue < threshold || oldValue >= threshold) continue;
+        if (p.infusionChoices[threshold]) continue;
+        const used = new Set(Object.values(p.infusionChoices));
+        const pick = ELEMENT_IDS.find((el) => !used.has(el)) ?? ELEMENT_IDS[0];
+        p.infusionChoices = { ...p.infusionChoices, [threshold]: pick };
+      }
+    }
+
+    p.attrs = { ...p.attrs, [attr]: nextValue };
+    const nextStats = deriveStats(this.hero, p.attrs, p.artifacts, p.infusionChoices);
+    const hpDiff = nextStats.maxHp - prevStats.maxHp;
+    if (hpDiff > 0) p.hp += hpDiff;
+    p.hp = clamp(p.hp, 1, nextStats.maxHp);
+    this.stats = nextStats;
+    p.maxDashCharges = nextStats.dashCharges;
+    if (nextStats.dashCharges > prevStats.dashCharges) p.dashCharges = p.maxDashCharges;
+    p.dashCharges = Math.min(p.dashCharges, p.maxDashCharges);
+
+    if (nextValue > oldValue) {
+      const newly = getNewlyUnlockedAbilities(this.hero.id, attr, oldValue, nextValue);
+      for (const ability of newly) {
+        if (prevAbilities.has(ability.id)) continue;
+        if (ability.attr === 'vitality' && ability.threshold === 3) {
+          if (this.hero.id !== 'vyuga') {
+            p.hp = Math.min(nextStats.maxHp, p.hp + nextStats.maxHp * 0.25);
+          }
+        } else if (ability.attr === 'arcana' && ability.threshold === 6) {
+          p.starfallTimer = 1.2;
+        } else if (ability.attr === 'arcana' && ability.threshold === 10) {
+          p.eclipseTimer = 2.0;
+        } else if (ability.attr === 'vitality' && ability.threshold === 6) {
+          p.auraTimer = 0.2;
+        }
+        const chosen = ability.attr === 'element' ? p.infusionChoices[ability.threshold] : undefined;
+        const resolved = chosen
+          ? { ...ability, description: `${ability.description} Выбрано: ${ELEMENTS[chosen].name}.` }
+          : ability;
+        this.pushLog(`Способность открыта: ${ability.name}`);
+        this.emit('ability', { ability: resolved });
+      }
+      if (newly.length > 0) this.sfx('ability');
+    }
+    return true;
+  }
+
+  /** Призывает указанных врагов кольцом рядом с героем (отладочный режим). */
+  debugSummonEnemies(kinds: readonly AnyEnemyKind[]): Enemy[] {
+    if (!DEV_MODE) return [];
+    if (!this.player || (this.state !== 'running' && this.state !== 'paused')) return [];
+    const valid = kinds.filter(isValidEnemyKind).slice(0, 60);
+    if (valid.length === 0) return [];
+
+    const spawned: Enemy[] = [];
+    const total = valid.length;
+    const startAngle = -Math.PI / 2;
+    for (let i = 0; i < total; i++) {
+      const kind = valid[i];
+      if (kind === 'boss' && this.boss && this.boss.hp > 0) continue;
+      const angle = startAngle + (i / total) * Math.PI * 2;
+      const ring = Math.floor(i / 8);
+      const radius = 210 + ring * 65;
+      const x = clamp(this.player.x + Math.cos(angle) * radius, PLAY_MIN_X + 30, PLAY_MAX_X - 30);
+      const y = clamp(this.player.y + Math.sin(angle) * radius, PLAY_MIN_Y + 30, PLAY_MAX_Y - 30);
+
+      if (kind === 'boss') {
+        const def = getEnemyDef('boss');
+        const boss = this.spawnEnemy('boss', { x, y, hpMult: 1, damageMult: 1 });
+        const loop = Math.max(1, this.bossLoop);
+        if (boss.boss) {
+          boss.boss.loop = loop;
+          boss.boss.mode = 'intro';
+          boss.boss.modeTimer = 1.6;
+        }
+        boss.state = 'intro';
+        boss.timer = 1.6;
+        this.bossName = def.name;
+        this.bossSpawned = true;
+        this.pushLog(`Отладка: призван ${def.name}`);
+        this.emit('bossSpawn', {
+          name: def.name,
+          subtitle: def.title,
+          isLoop: loop > 1,
+          loop,
+        });
+        spawned.push(boss);
+        continue;
+      }
+
+      const enemy = this.spawnEnemy(kind, { x, y });
+      if (kind === 'slime_king' || kind === 'bone_baron' || kind === 'frost_queen') {
+        enemy.state = 'intro';
+        enemy.timer = 1.3;
+        enemy.attackCd = 1.8;
+        if (enemy.miniState) {
+          enemy.miniState.mode = 'intro';
+          enemy.miniState.timer = 1.3;
+        }
+      }
+      spawned.push(enemy);
+    }
+    return spawned;
+  }
+
+  /** Живые противники на поле в виде списка видов (для сохранения группы в отладке). */
+  debugLivingEnemyKinds(): AnyEnemyKind[] {
+    return this.enemies.filter((enemy) => enemy.hp > 0).map((enemy) => enemy.kind);
+  }
+
   // ── Отладочные хуки для тестов и балансировки ──────────────────────────────
 
   debugSpawnTarget(dx = 220, dy = 0, hp = 60, kind: AnyEnemyKind = 'slime'): Enemy {
@@ -5287,6 +5566,7 @@ export class Game {
     p.pulseTimers = {};
     p.barrierHp = 0;
     p.barrierMax = 0;
+    p.coldShieldHp = 0;
     p.hasteUntil = 0;
     p.hasteFactor = 1;
     p.damageSources = [];

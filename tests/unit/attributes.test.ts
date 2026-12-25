@@ -16,6 +16,8 @@ import {
   rollLevelUpChoices,
   xpRequired,
   totalXpForLevel,
+  vyugaColdBloodDecayFraction,
+  getAttrPerPoint,
 } from '../../src/game/upgrades';
 import {
   HERO_ABILITY_LIST,
@@ -67,7 +69,7 @@ describe('heroes roster', () => {
     expect(new Set(HERO_LIST.map((h) => h.weaponName)).size).toBe(5);
     expect(new Set(HERO_LIST.map((h) => h.passiveName)).size).toBe(5);
     for (const hero of HERO_LIST) {
-      expect(hero.baseHp).toBeGreaterThan(50);
+      expect(hero.baseHp).toBeGreaterThan(15);
       expect(hero.moveSpeed).toBeGreaterThan(100);
       expect(hero.attackDamage).toBeGreaterThan(0);
       expect(hero.tags.length).toBeGreaterThanOrEqual(2);
@@ -86,6 +88,8 @@ describe('heroes roster', () => {
     expect(HEROES.bum.attackType).toBe('bomb');
     expect(HEROES.klyk.attackType).toBe('slash');
     expect(HEROES.vyuga.startAttrs.element).toBe(2);
+    expect(HEROES.vyuga.baseHp).toBe(20);
+    expect(HEROES.vyuga.passiveDesc).toContain('Особенность выживания: Стылая кровь');
   });
 });
 
@@ -253,6 +257,35 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     expect(deriveStats(HEROES.bum, baseAttrs()).damageTakenMult).toBeCloseTo(0.88);
   });
 
+  it('Vyuga survival feature: 20 base HP, fixed 1 HP/s regen and frost-shield scaling data', () => {
+    expect(HEROES.vyuga.baseHp).toBe(20);
+    expect(deriveStats(HEROES.vyuga, baseAttrs()).maxHp).toBe(20);
+    // Живучесть Вьюги даёт +2.5 HP за очко, а не +10
+    expect(deriveStats(HEROES.vyuga, attrs(1, 1, 3, 1)).maxHp).toBe(25);
+    expect(deriveStats(HEROES.vyuga, attrs(1, 1, 6, 1)).maxHp).toBe(33);
+    expect(deriveStats(HEROES.vyuga, attrs(1, 1, 10, 1)).maxHp).toBe(Math.round(42.5 * 1.25));
+    // Ни Живучесть, ни способности, ни артефакты не меняют фиксированную регенерацию
+    expect(deriveStats(HEROES.vyuga, all10).regen).toBe(1);
+    expect(deriveStats(HEROES.vyuga, attrs(1, 1, 10, 1), ['giant_heart', 'second_heart']).regen).toBe(1);
+    // Другие герои по-прежнему получают бонусы к регенерации от Живучести
+    expect(deriveStats(HEROES.iskra, attrs(1, 1, 3, 1)).regen).toBeCloseTo(0.1 + 0.24 + 1.2);
+    // Скорость таяния щита: 25% HP/с, каждый порог Живучести снижает её на 5 п.п.
+    expect(vyugaColdBloodDecayFraction(1)).toBeCloseTo(0.25);
+    expect(vyugaColdBloodDecayFraction(3)).toBeCloseTo(0.2);
+    expect(vyugaColdBloodDecayFraction(6)).toBeCloseTo(0.15);
+    expect(vyugaColdBloodDecayFraction(10)).toBeCloseTo(0.1);
+    // Карточки Живучести показывают реальный бонус героя
+    expect(getAttrPerPoint('vyuga', 'vitality')).toContain('+2,5 макс. HP');
+    expect(getAttrPerPoint('vyuga', 'vitality')).not.toContain('+10');
+    expect(getAttrPerPoint('iskra', 'vitality')).toBe(ATTR_DEFS.vitality.perPoint);
+    expect(getAttrPerPoint('vyuga', 'power')).toBe(ATTR_DEFS.power.perPoint);
+    // Описания порогов Живучести Вьюги упоминают замедление таяния щита «Стылой крови»
+    for (const threshold of [3, 6, 10] as const) {
+      const ability = getHeroAbilityAt('vyuga', 'vitality', threshold);
+      expect(ability?.description).toContain('таяния щита «Стылой крови»');
+    }
+  });
+
   it('applies per-point scaling for power, agility, vitality, arcana and new attributes', () => {
     const hero = HEROES.iskra;
     const s = deriveStats(hero, attrs(4, 5, 4, 3, 5, 5, 5));
@@ -282,7 +315,8 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
       expect(a3.dashCooldownMult).toBeCloseTo(0.75);
       expect(a3.dashBlast).toBeNull();
       const v3 = deriveStats(hero, attrs(1, 1, 3, 1));
-      expect(v3.regen).toBeCloseTo(0.1 + 0.24 + 1.2);
+      // У Вьюги регенерация «Стылой крови» фиксирована на 1 HP/с и не зависит от модификаторов
+      expect(v3.regen).toBeCloseTo(hero.id === 'vyuga' ? 1 : 0.1 + 0.24 + 1.2);
       expect(v3.aura).toBeNull();
       const v6 = deriveStats(hero, attrs(1, 1, 6, 1));
       expect(v6.aura).not.toBeNull();
@@ -290,7 +324,8 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
       expect(v6.damageTakenMult).toBeCloseTo((hero.id === 'bum' ? 0.88 : 1) * 0.85);
       const v10 = deriveStats(hero, attrs(1, 1, 10, 1));
       expect(v10.phoenix).toBe(true);
-      expect(v10.maxHp).toBe(Math.round((hero.baseHp + 90) * 1.25));
+      const hpPerVitality = hero.id === 'vyuga' ? 2.5 : 10;
+      expect(v10.maxHp).toBe(Math.round((hero.baseHp + hpPerVitality * 9) * 1.25));
     }
   });
 
@@ -314,6 +349,10 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     const bum10 = deriveStats(HEROES.bum, attrs(10, 1, 1, 1));
     expect(bum10.bombDoubleBlast).toBe(true);
 
+    const vyugaBase = deriveStats(HEROES.vyuga, baseAttrs());
+    expect(vyugaBase.pierce).toBe(1);
+    const vyuga3 = deriveStats(HEROES.vyuga, attrs(3, 1, 1, 1));
+    expect(vyuga3.pierce).toBe(2);
     const vyuga6 = deriveStats(HEROES.vyuga, attrs(6, 1, 1, 1));
     expect(vyuga6.extraProjectiles).toBe(1);
     expect(vyuga6.slowPower).toBeCloseTo(0.1);

@@ -11,7 +11,7 @@ import { icon, formatScore, formatTime, touchControlsTemplate, type IconName } f
 const COOLDOWN_RADIUS = 18.5;
 const COOLDOWN_CIRCUMFERENCE = 2 * Math.PI * COOLDOWN_RADIUS;
 
-function hudMarkup(): string {
+function hudMarkup(debugEnabled: boolean): string {
   return `
     <div class="hud-top">
       <div class="hud-player panel">
@@ -23,6 +23,8 @@ function hudMarkup(): string {
           <div class="hud-name-row"><strong data-hud="hero-name">Герой</strong><span data-hud="hero-title"></span></div>
           <div class="bar bar--hp">
             <div class="bar-fill" data-hud="hp-fill"></div>
+            <div class="bar-shield bar-shield--light" data-hud="shield-fill"></div>
+            <div class="bar-shield bar-shield--deep" data-hud="shield-over"></div>
             <span class="bar-text" data-hud="hp-text">0 / 0</span>
           </div>
           <div class="bar bar--xp">
@@ -60,6 +62,7 @@ function hudMarkup(): string {
           <div class="hud-stat"><span class="hud-stat-ic hud-stat-ic--star">${icon('star')}</span><div><strong data-hud="score">0</strong><small>очки</small></div></div>
         </div>
         <div class="hud-buttons">
+          ${debugEnabled ? `<button class="icon-btn icon-btn--hud icon-btn--debug" data-action="debug-toggle" title="Отладка (F2)" aria-label="Отладка">${icon('bug')}</button>` : ''}
           <button class="icon-btn icon-btn--hud" data-action="toggle-music" title="Музыка" aria-label="Музыка"><span data-hud="music-icon">${icon('music')}</span></button>
           <button class="icon-btn icon-btn--hud" data-action="toggle-sound" title="Звуки" aria-label="Звуки"><span data-hud="sound-icon">${icon('sound')}</span></button>
           <button class="icon-btn icon-btn--hud icon-btn--pause" data-action="pause" title="Пауза (Esc)" aria-label="Пауза">${icon('pause')}</button>
@@ -114,11 +117,12 @@ export class HudController {
   constructor(
     private readonly host: HTMLElement,
     private readonly game: Game,
+    private readonly debugEnabled = false,
   ) {
     this.root = document.createElement('div');
     this.root.className = 'hud';
     this.root.dataset.hudRoot = '';
-    this.root.innerHTML = `${hudMarkup()}<div class="modal-root" data-modal-root></div>`;
+    this.root.innerHTML = `${hudMarkup(debugEnabled)}<div class="modal-root" data-modal-root></div>`;
     host.appendChild(this.root);
     this.modalRoot = this.root.querySelector<HTMLElement>('[data-modal-root]')!;
     this.root.querySelectorAll<HTMLElement>('[data-hud]').forEach((el) => {
@@ -159,10 +163,18 @@ export class HudController {
     const p = g.player;
     const s = g.stats;
 
-    // HP и XP
+    // HP, щит и XP
+    const totalShield = Math.max(0, p.barrierHp);
     const hpRatio = Math.max(0, Math.min(1, p.hp / s.maxHp));
+    const lightShieldRatio = Math.max(0, Math.min(1, totalShield / s.maxHp));
+    const deepShieldRatio = Math.max(0, Math.min(1, (totalShield - s.maxHp) / s.maxHp));
+    // Красная заливка — только фактическое здоровье, щит рисуется отдельными слоями
     this.els['hp-fill'].style.width = `${(hpRatio * 100).toFixed(1)}%`;
-    this.els['hp-text'].textContent = `${Math.ceil(Math.max(0, p.hp))} / ${s.maxHp}`;
+    this.els['shield-fill'].style.width = `${(lightShieldRatio * 100).toFixed(1)}%`;
+    this.els['shield-over'].style.width = `${(deepShieldRatio * 100).toFixed(1)}%`;
+    this.hpBar.classList.toggle('has-shield', totalShield > 0.001);
+    this.hpBar.classList.toggle('has-shield-over', totalShield > s.maxHp + 0.001);
+    this.els['hp-text'].textContent = `${Math.ceil(Math.max(0, p.hp + totalShield))} / ${s.maxHp}`;
     const low = hpRatio < 0.3;
     if (low !== this.lastSlow) {
       this.lastSlow = low;

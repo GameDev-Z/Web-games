@@ -438,10 +438,13 @@ export interface PlayerState {
   frostBeadsTimer: number;
   /** Таймеры поддерживающих импульсов (щиты, волны, подарки) по id способности */
   pulseTimers: Record<string, number>;
-  /** Текущий щит (поглощает урон до HP) и его максимум */
+  /** Суммарный щит (поглощает урон до HP): обычные барьеры + «Стылая кровь» */
   barrierHp: number;
+  /** Максимум обычного барьера (щиты способностей и джекпота) */
   barrierMax: number;
   barrierFlash: number;
+  /** Часть щита от особенности Вьюги «Стылая кровь» (тает и ограничена 200% HP) */
+  coldShieldHp: number;
   /** Временное ускорение от способностей Удачи */
   hasteUntil: number;
   hasteFactor: number;

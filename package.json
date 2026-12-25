@@ -1,7 +1,7 @@
 {
   "name": "sumrak-roguelike",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "description": "СУМРАК — мультяшный рогалик-выживание до рассвета",
   "scripts": {
