@@ -62,7 +62,7 @@ function hudMarkup(debugEnabled: boolean): string {
           <div class="hud-stat"><span class="hud-stat-ic hud-stat-ic--star">${icon('star')}</span><div><strong data-hud="score">0</strong><small>очки</small></div></div>
         </div>
         <div class="hud-buttons">
-          ${debugEnabled ? `<button class="icon-btn icon-btn--hud icon-btn--debug" data-action="debug-toggle" title="Отладка (F2)" aria-label="Отладка">${icon('bug')}</button>` : ''}
+          ${debugEnabled ? `<button class="icon-btn icon-btn--hud icon-btn--debug" data-action="debug-toggle" title="Редактор Debug Mode (F2)" aria-label="Редактор Debug Mode">${icon('bug')}</button>` : ''}
           <button class="icon-btn icon-btn--hud" data-action="toggle-music" title="Музыка" aria-label="Музыка"><span data-hud="music-icon">${icon('music')}</span></button>
           <button class="icon-btn icon-btn--hud" data-action="toggle-sound" title="Звуки" aria-label="Звуки"><span data-hud="sound-icon">${icon('sound')}</span></button>
           <button class="icon-btn icon-btn--hud icon-btn--pause" data-action="pause" title="Пауза (Esc)" aria-label="Пауза">${icon('pause')}</button>
@@ -84,7 +84,11 @@ function hudMarkup(debugEnabled: boolean): string {
           <span class="dash-pips" data-hud="dash-pips"></span>
         </div>
       </div>
-      <div class="hud-hint panel"><kbd>WASD</kbd> движение <span>·</span> <kbd>Пробел</kbd> рывок <span>·</span> атака сама</div>
+      <div class="hud-hint panel">${
+        debugEnabled
+          ? '<kbd>1</kbd>–<kbd>0</kbd> вызов <span>·</span> <kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>0</kbd> сохранить <span>·</span> <kbd>F2</kbd> редактор'
+          : '<kbd>WASD</kbd> движение <span>·</span> <kbd>Пробел</kbd> рывок <span>·</span> атака сама'
+      }</div>
     </div>
 
     ${touchControlsTemplate()}
@@ -193,7 +197,13 @@ export class HudController {
     const boss = g.boss && g.boss.hp > 0 ? g.boss : null;
     const miniboss = g.miniboss && g.miniboss.hp > 0 ? g.miniboss : null;
     const story = g.mode === 'story';
-    if (story) {
+    if (g.mode === 'debug') {
+      this.waveNameEl.textContent = 'DEBUG MODE · ПЕСОЧНИЦА';
+      this.els['timer'].textContent = formatTime(g.time);
+      this.els['timer-label'].textContent = 'в песочнице';
+      this.els['wave-count'].textContent = `Врагов: ${g.aliveEnemies.length}`;
+      this.els['dawn-fill'].style.width = '100%';
+    } else if (story) {
       const inFinale = !!boss || g.bossSpawned || g.waveIndex >= STORY_WAVE_COUNT;
       this.waveNameEl.textContent = inFinale ? 'Финал · Пожиратель Сумрака' : `Волна ${st.index + 1}/${STORY_WAVE_COUNT} · ${st.name}`;
       if (inFinale) {

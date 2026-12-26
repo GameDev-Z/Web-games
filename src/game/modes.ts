@@ -262,7 +262,7 @@ export function getEndlessWave(waveIndex: number): WaveDef {
 
 /** Впервые появляющиеся виды на волне (для анонса). */
 export function newKindsOnWave(mode: ModeId, waveIndex: number): EnemyKind[] {
-  void mode;
+  if (mode === 'debug') return [];
   return ENEMY_KINDS.filter((k) => ENEMY_DEFS[k].unlockWave === waveIndex + 1);
 }
 
@@ -270,11 +270,24 @@ export function getWaveDef(mode: ModeId, waveIndex: number): WaveDef {
   if (mode === 'story') {
     return STORY_WAVES[Math.max(0, Math.min(STORY_WAVES.length - 1, waveIndex))];
   }
+  if (mode === 'debug') {
+    return {
+      index: 0,
+      name: 'Песочница',
+      subtitle: 'Волны отключены — враги только по вызову',
+      pool: [],
+      spawnRate: 0,
+      maxAlive: 0,
+    };
+  }
   return getEndlessWave(waveIndex);
 }
 
 /** Множители силы врагов для конкретной волны. */
 export function enemyScaling(mode: ModeId, waveIndex: number): { hpMult: number; damageMult: number; speedMult: number } {
+  if (mode === 'debug') {
+    return { hpMult: 1, damageMult: 1, speedMult: 1 };
+  }
   if (mode === 'story') {
     return {
       hpMult: 1 + 0.055 * waveIndex,
