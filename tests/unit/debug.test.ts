@@ -1,16 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEBUG_GROUP_ENEMY_LIMIT,
+  DEBUG_GROUP_TOTAL_LIMIT,
+  DEBUG_SLOT_COUNT,
   clampDebugAttr,
-  expandEnemyGroup,
+  clampDebugCount,
+  cloneDebugCounts,
+  createEmptyDebugSlots,
+  debugAdjustCount,
+  debugCountTotal,
+  debugExpandCounts,
+  debugMaxCountForKind,
+  debugSlotIndexFromCode,
+  debugSlotKeyLabel,
   isValidEnemyKind,
-  normalizeSavedGroups,
-  summarizeEnemyKinds,
+  normalizeDebugSlots,
+  type DebugEnemyCounts,
 } from '../../src/game/debug';
 import { ATTR_MAX, ATTR_MIN } from '../../src/game/constants';
-import type { AnyEnemyKind } from '../../src/game/types';
 
-describe('debug helpers', () => {
+describe('Debug Mode helpers', () => {
   it('clamps attribute values to the allowed range', () => {
     expect(clampDebugAttr(0)).toBe(ATTR_MIN);
     expect(clampDebugAttr(1)).toBe(ATTR_MIN);
@@ -27,34 +36,89 @@ describe('debug helpers', () => {
     expect(isValidEnemyKind(null)).toBe(false);
   });
 
-  it('summarizes and expands an enemy group preserving counts and order', () => {
-    const kinds: AnyEnemyKind[] = ['slime', 'bat', 'slime', 'slime_king', 'bat'];
-    const entries = summarizeEnemyKinds(kinds);
-    expect(entries).toEqual([
-      { kind: 'slime', count: 2 },
-      { kind: 'bat', count: 2 },
-      { kind: 'slime_king', count: 1 },
-    ]);
-    expect(expandEnemyGroup(entries)).toEqual(['slime', 'slime', 'bat', 'bat', 'slime_king']);
+  it('keeps enemy counts integer and non-negative when adjusting plus/minus', () => {
+    let counts: DebugEnemyCounts = {};
+    counts = debugAdjustCount(counts, 'slime', 1);
+    expect(counts).toEqual({ slime: 1 });
+    counts = debugAdjustCount(counts, 'slime', 2);
+    expect(counts).toEqual({ slime: 3 });
+    counts = debugAdjustCount(counts, 'slime', -10);
+    expect(counts).toEqual({});
+    expect(counts.slime).toBeUndefined();
+    expect(clampDebugCount(-5)).toBe(0);
+    expect(clampDebugCount(3.9)).toBe(3);
+    expect(clampDebugCount(Number.NaN)).toBe(0);
+    // Дробная дельта округляется до целой, количество остаётся целым
+    expect(debugAdjustCount({}, 'bat', 1.8)).toEqual({ bat: 1 });
   });
 
-  it('clamps counts when expanding a saved group', () => {
-    const expanded = expandEnemyGroup([{ kind: 'bat', count: 999 }, { kind: 'slime', count: 0 }]);
-    expect(expanded.filter((kind) => kind === 'bat')).toHaveLength(DEBUG_GROUP_ENEMY_LIMIT);
-    expect(expanded.filter((kind) => kind === 'slime')).toHaveLength(1);
+  it('enforces per-kind and total group limits', () => {
+    expect(debugMaxCountForKind('slime')).toBe(DEBUG_GROUP_ENEMY_LIMIT);
+    expect(debugMaxCountForKind('boss')).toBe(1);
+    expect(debugMaxCountForKind('slime_king')).toBe(10);
+    const many = debugAdjustCount({}, 'slime', 999);
+    expect(many.slime).toBe(DEBUG_GROUP_ENEMY_LIMIT);
+    const boss = debugAdjustCount({}, 'boss', 5);
+    expect(boss.boss).toBe(1);
+    const mixed: DebugEnemyCounts = { slime: 50, bat: 50 };
+    expect(debugCountTotal(mixed)).toBe(DEBUG_GROUP_TOTAL_LIMIT);
+    const overflow = debugAdjustCount(mixed, 'ghost', 1);
+    expect(debugCountTotal(overflow)).toBe(DEBUG_GROUP_TOTAL_LIMIT);
+    expect(overflow.ghost).toBeUndefined();
   });
 
-  it('normalizes saved groups from storage and drops malformed entries', () => {
+  it('expands a group into a stable enemy list in ALL_ENEMY_DEFS order', () => {
+    const entries: DebugEnemyCounts = { bat: 2, slime: 1, boss: 1, slime_king: 2 };
+    expect(debugExpandCounts(entries)).toEqual(['slime', 'bat', 'bat', 'boss', 'slime_king', 'slime_king']);
+    expect(debugExpandCounts({})).toEqual([]);
+    expect(debugExpandCounts({ boss: 99 })).toEqual(['boss']);
+  });
+
+  it('maps keys 1..9 and 0 to group slots 1..10', () => {
+    expect(DEBUG_SLOT_COUNT).toBe(10);
+    expect(debugSlotIndexFromCode('Digit1')).toBe(0);
+    expect(debugSlotIndexFromCode('Digit9')).toBe(8);
+    expect(debugSlotIndexFromCode('Digit0')).toBe(9);
+    expect(debugSlotIndexFromCode('Numpad5')).toBe(4);
+    expect(debugSlotIndexFromCode('Numpad0')).toBe(9);
+    expect(debugSlotIndexFromCode('KeyA')).toBeNull();
+    expect(debugSlotKeyLabel(0)).toBe('1');
+    expect(debugSlotKeyLabel(8)).toBe('9');
+    expect(debugSlotKeyLabel(9)).toBe('0');
+  });
+
+  it('creates empty slots and clones only valid positive counts', () => {
+    const slots = createEmptyDebugSlots();
+    expect(slots).toHaveLength(DEBUG_SLOT_COUNT);
+    expect(slots.every((slot) => slot === null)).toBe(true);
+    expect(cloneDebugCounts({ slime: 2, bat: 0, ghost: -3, boss: 5 })).toEqual({ slime: 2, boss: 1 });
+  });
+
+  it('normalizes saved slots from storage and drops malformed entries', () => {
     const raw = JSON.stringify([
-      { id: 'g1', name: 'Группа 1', enemies: [{ kind: 'slime', count: 2 }, { kind: 'dragon', count: 1 }] },
-      { id: 'g2', name: 'Пустая', enemies: [] },
-      { id: 'g1', name: 'Дубль', enemies: [{ kind: 'bat', count: 1 }] },
-      { id: 42, name: 'Плохая', enemies: [{ kind: 'bat', count: 1 }] },
+      { slime: 2, dragon: 5, bat: -1, ghost: 2.9 },
+      null,
+      { boss: 10, slime_king: 999 },
+      { slime: '3' },
+      { slime: 0 },
     ]);
-    expect(normalizeSavedGroups(raw)).toEqual([
-      { id: 'g1', name: 'Группа 1', enemies: [{ kind: 'slime', count: 2 }] },
-    ]);
-    expect(normalizeSavedGroups('not json')).toEqual([]);
-    expect(normalizeSavedGroups({})).toEqual([]);
+    const slots = normalizeDebugSlots(raw);
+    expect(slots).toHaveLength(DEBUG_SLOT_COUNT);
+    expect(slots[0]).toEqual({ slime: 2, ghost: 2 });
+    expect(slots[1]).toBeNull();
+    expect(slots[2]).toEqual({ boss: 1, slime_king: 10 });
+    expect(slots[3]).toBeNull();
+    expect(slots[4]).toBeNull();
+    expect(slots.slice(5).every((slot) => slot === null)).toBe(true);
+    // Поддерживается и обёртка { slots: [...] }
+    expect(normalizeDebugSlots(JSON.stringify({ slots: [{ bat: 1 }] }))[0]).toEqual({ bat: 1 });
+    expect(normalizeDebugSlots('not json').every((slot) => slot === null)).toBe(true);
+    expect(normalizeDebugSlots({}).every((slot) => slot === null)).toBe(true);
+    // Лимит 100 применяется к каждой группе отдельно, а не ко всем слотам вместе
+    const fullA = { slime: 50, bat: 50 };
+    const fullB = { ghost: 50, skeleton: 50 };
+    const many = normalizeDebugSlots(JSON.stringify([fullA, null, fullB]));
+    expect(many[0]).toEqual(fullA);
+    expect(many[2]).toEqual(fullB);
   });
 });

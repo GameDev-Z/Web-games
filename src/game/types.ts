@@ -58,7 +58,7 @@ export interface ArtifactDef {
   flavor: string;
 }
 
-export type ModeId = 'story' | 'endless';
+export type ModeId = 'story' | 'endless' | 'debug';
 
 export type EnemyKind =
   | 'slime'

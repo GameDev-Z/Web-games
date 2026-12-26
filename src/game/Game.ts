@@ -73,7 +73,7 @@ import type {
 import { getEnemyDef, createEnemy, updateEnemyAI, handleEnemyDeath, BOSS_DEF, ENEMY_DEFS, MINIBOSS_DEFS } from './enemies';
 import { ARTIFACT_LIST, artifactChoices, artifactPotency, getArtifact } from './artifacts';
 import { bossChargeTarget } from './bossAI';
-import { clampDebugAttr, DEV_MODE, isValidEnemyKind } from './debug';
+import { clampDebugAttr, DEBUG_GROUP_TOTAL_LIMIT, isValidEnemyKind } from './debug';
 import {
   MINIBOSS_ROTATION,
   STORY_WAVES,
@@ -375,7 +375,10 @@ export class Game {
     this.score = 0;
     this.artifactBonus = 0;
     this.waveIndex = 0;
-    this.waveStatus = { index: 0, name: '', subtitle: '', totalWaves: options.mode === 'story' ? STORY_WAVE_COUNT : null };
+    this.waveStatus =
+      options.mode === 'debug'
+        ? { index: 0, name: 'Песочница', subtitle: 'Debug Mode — враги только по вызову', totalWaves: null }
+        : { index: 0, name: '', subtitle: '', totalWaves: options.mode === 'story' ? STORY_WAVE_COUNT : null };
     this.boss = null;
     this.bossSpawned = false;
     this.bossLoop = 0;
@@ -411,7 +414,7 @@ export class Game {
     this.waveAnnouncementIndex = -1;
     this.victoryCountdown = -1;
     this.eventLog = [];
-    this.debugMode = false;
+    this.debugMode = options.mode === 'debug';
     this.dustTimer = 0;
 
     this.player = {
@@ -475,6 +478,8 @@ export class Game {
 
   /** Хук: инициализация волн/директора (переопределяется в режимах). */
   protected onRunStarted(): void {
+    // В Debug Mode волны и автоспавн отключены: враги появляются только по команде игрока
+    if (this.mode === 'debug') return;
     this.enterWave(0);
   }
 
@@ -2397,6 +2402,7 @@ export class Game {
    * Если все 20 уже собраны — сразу начисляется компенсация.
    */
   requestArtifactReward(source: 'level' | 'miniboss' = 'level'): void {
+    if (this.mode === 'debug') return;
     const p = this.player;
     if (ARTIFACT_LIST.every((a) => p.artifacts.includes(a.id))) {
       this.grantOverflowReward();
@@ -2525,6 +2531,7 @@ export class Game {
 
   /** Кладёт на землю таинственную реликвию с минибосса; при подборе откроется выбор артефакта. */
   spawnArtifactPickup(x: number, y: number): void {
+    if (this.mode === 'debug') return;
     const p = this.player;
     if (ARTIFACT_LIST.every((a) => p.artifacts.includes(a.id))) {
       this.spawnPickup(x, y, 0, 25);
@@ -3094,6 +3101,7 @@ export class Game {
 
   /** Переход к волне и анонс новых врагов. */
   protected enterWave(index: number): void {
+    if (this.mode === 'debug') return;
     this.waveIndex = index;
     this.waveAnnouncementIndex = index;
     const wave = getWaveDef(this.mode, index);
@@ -3122,6 +3130,8 @@ export class Game {
   }
 
   protected updateDirector(dt: number): void {
+    // Debug Mode: никаких волн, боссов и минибоссов — только призванные игроком враги
+    if (this.mode === 'debug') return;
     // Небольшая пауза после победы над боссом, чтобы отыграли взрывы и салют
     if (this.victoryCountdown >= 0) {
       this.victoryCountdown -= dt;
@@ -3370,7 +3380,10 @@ export class Game {
 
   protected onMinibossDefeated(enemy: Enemy): void {
     const def = getEnemyDef(enemy.kind);
-    if (this.miniboss === enemy) this.miniboss = null;
+    if (this.miniboss === enemy) {
+      // В Debug Mode минибоссов может быть несколько — показываем следующего живого
+      this.miniboss = this.enemies.find((e) => e !== enemy && e.isMiniboss && e.hp > 0) ?? null;
+    }
     this.sfx('bossDefeat');
     this.addShake(9, 0.45);
     this.screenFlash(def.color, 0.26);
@@ -3386,6 +3399,11 @@ export class Game {
       lifeMax: 0.9,
       shape: 'star',
     });
+    if (this.mode === 'debug') {
+      this.pushLog(`Минибосс повержен: ${def.name}!`);
+      this.emit('banner', { title: 'МИНИБОСС ПОВЕРЖЕН!', subtitle: `${def.name} пал в песочнице.`, tone: 'good', duration: 2200 });
+      return;
+    }
     // Главная награда минибосса — артефакт (или компенсация, если все 20 уже собраны)
     this.spawnArtifactPickup(enemy.x, enemy.y);
     this.pushLog(`Минибосс повержен: ${def.name}!`);
@@ -3451,13 +3469,18 @@ export class Game {
       this.blasts = [];
       this.hazards = [];
       this.emit('banner', { title: 'СУМРАК ПАЛ!', subtitle: 'Рассвет возвращается на поляну...', tone: 'good', duration: 1800 });
-    } else {
+    } else if (this.mode === 'endless') {
       // В бесконечном режиме следующий босс придёт не раньше чем через 35 секунд
       this.endlessBossTimer = Math.max(this.endlessBossTimer, this.time + 35);
       this.healPlayer(15);
       // Убийство Пожирателя Сумрака не убивает остальных мобов и минибоссов на карте:
       // они продолжают бой. Живой минибосс остаётся в bossbar и должен быть добит отдельно;
       // инвариант в updateRun очистит ссылку, когда он действительно погибнет.
+      this.projectiles = this.projectiles.filter((pr) => pr.team === 'player');
+      this.blasts = [];
+      this.hazards = [];
+    } else {
+      // Debug Mode: босс просто умирает, забег продолжается, таймеры не запускаются
       this.projectiles = this.projectiles.filter((pr) => pr.team === 'player');
       this.blasts = [];
       this.hazards = [];
@@ -3948,6 +3971,8 @@ export class Game {
 
   /** Начисляет опыт (с учётом множителя магии) и открывает окно выбора атрибута. */
   gainXp(rawAmount: number): void {
+    // В Debug Mode прокачка и артефакты редактируются вручную в редакторе
+    if (this.mode === 'debug') return;
     const p = this.player;
     if (p.level >= LEVEL_CAP || allAttrsMaxed(p.attrs)) return;
     p.xp += rawAmount;
@@ -5411,9 +5436,8 @@ export class Game {
 
   // ── Отладочный режим (только npm run dev) ─────────────────────────────────
 
-  /** Вручную задаёт уровень атрибута в отладочном режиме и пересчитывает статы. */
+  /** Вручную задаёт уровень атрибута в Debug Mode и пересчитывает статы. */
   debugSetAttribute(attr: AttrId, value: number): boolean {
-    if (!DEV_MODE) return false;
     const p = this.player;
     if (!p || (this.state !== 'running' && this.state !== 'paused')) return false;
     const nextValue = clampDebugAttr(value);
@@ -5472,11 +5496,10 @@ export class Game {
     return true;
   }
 
-  /** Призывает указанных врагов кольцом рядом с героем (отладочный режим). */
+  /** Призывает указанных врагов кольцом рядом с героем (Debug Mode). */
   debugSummonEnemies(kinds: readonly AnyEnemyKind[]): Enemy[] {
-    if (!DEV_MODE) return [];
     if (!this.player || (this.state !== 'running' && this.state !== 'paused')) return [];
-    const valid = kinds.filter(isValidEnemyKind).slice(0, 60);
+    const valid = kinds.filter(isValidEnemyKind).slice(0, DEBUG_GROUP_TOTAL_LIMIT);
     if (valid.length === 0) return [];
 
     const spawned: Enemy[] = [];
@@ -5530,9 +5553,48 @@ export class Game {
     return spawned;
   }
 
-  /** Живые противники на поле в виде списка видов (для сохранения группы в отладке). */
+  /** Живые противники на поле в виде списка видов. */
   debugLivingEnemyKinds(): AnyEnemyKind[] {
     return this.enemies.filter((enemy) => enemy.hp > 0).map((enemy) => enemy.kind);
+  }
+
+  /** Добавляет или убирает артефакт в Debug Mode, пересчитывая характеристики героя. */
+  debugSetArtifact(id: ArtifactId, owned: boolean): boolean {
+    const p = this.player;
+    if (!p || (this.state !== 'running' && this.state !== 'paused')) return false;
+    if (!ARTIFACT_LIST.some((art) => art.id === id)) return false;
+    const has = p.artifacts.includes(id);
+    if (has === owned) return false;
+    const prevStats = this.stats;
+    if (owned) {
+      p.artifacts = [...p.artifacts, id];
+      if (id === 'second_heart') p.secondHeartUsed = false;
+      if (id === 'frost_beads') p.frostBeadsTimer = 0.6;
+    } else {
+      p.artifacts = p.artifacts.filter((art) => art !== id);
+    }
+    const nextStats = deriveStats(this.hero, p.attrs, p.artifacts, p.infusionChoices);
+    const hpDiff = nextStats.maxHp - prevStats.maxHp;
+    if (hpDiff > 0) p.hp += hpDiff;
+    if (id === 'giant_heart' && owned) p.hp += 25;
+    this.stats = nextStats;
+    p.hp = clamp(p.hp, 1, nextStats.maxHp);
+    p.maxDashCharges = nextStats.dashCharges;
+    p.dashCharges = Math.min(p.dashCharges, p.maxDashCharges);
+    return true;
+  }
+
+  /** Убирает всех призванных врагов и их снаряды с поля (Debug Mode). */
+  debugClearEnemies(): void {
+    this.enemies = [];
+    this.boss = null;
+    this.bossSpawned = false;
+    this.miniboss = null;
+    this.projectiles = [];
+    this.blasts = [];
+    this.hazards = [];
+    this.bonePiles = [];
+    this.pickups = [];
   }
 
   // ── Отладочные хуки для тестов и балансировки ──────────────────────────────

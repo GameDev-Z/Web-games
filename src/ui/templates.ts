@@ -2,7 +2,7 @@ import { HERO_LIST, HEROES } from '../game/heroes';
 import { ATTR_DEFS, ATTR_LIST, describeNextThreshold, getAttrPerPoint } from '../game/upgrades';
 import { HERO_ABILITY_MAP, getHeroAbilities } from '../game/heroAbilities';
 import { ARTIFACT_LIST, ARTIFACT_RARITY_LABEL, getArtifact } from '../game/artifacts';
-import { BOSS_DEF, ENEMY_DEF_LIST, MINIBOSS_LIST, getEnemyDef } from '../game/enemies';
+import { ALL_ENEMY_DEFS, BOSS_DEF, ENEMY_DEF_LIST, MINIBOSS_LIST } from '../game/enemies';
 import { ATTR_MAX, ATTR_MIN, ELEMENTS, ELEMENT_IDS, STORY_WAVE_COUNT } from '../game/constants';
 import type {
   AbilityId,
@@ -18,7 +18,14 @@ import type {
   ModeId,
   RunStats,
 } from '../game/types';
-import type { SavedEnemyGroup } from '../game/debug';
+import {
+  DEBUG_GROUP_TOTAL_LIMIT,
+  debugCountTotal,
+  debugMaxCountForKind,
+  debugSlotKeyLabel,
+  type DebugEnemyCounts,
+  type DebugSlots,
+} from '../game/debug';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Иконки (inline SVG, наследуют цвет текста)
@@ -95,7 +102,9 @@ export function formatTime(seconds: number): string {
 }
 
 function modeLabel(mode: ModeId): string {
-  return mode === 'story' ? 'Сюжетный режим' : 'Бесконечный режим';
+  if (mode === 'story') return 'Сюжетный режим';
+  if (mode === 'endless') return 'Бесконечный режим';
+  return 'Debug Mode';
 }
 
 function difficultyLabel(d: number): string {
@@ -155,6 +164,11 @@ export function menuTemplate(p: MenuParams): string {
             <span class="btn-body"><strong>Бесконечный режим</strong><small>Волны без конца · босс каждые 5 волн</small></span>
             <span class="btn-arrow">›</span>
           </button>
+          <button class="btn btn--debug btn--mode" data-action="select-mode" data-mode="debug">
+            <span class="btn-ic btn-ic--round">${icon('bug')}</span>
+            <span class="btn-body"><strong>Debug Mode</strong><small>Песочница · группы врагов 1–0 · редактор</small></span>
+            <span class="btn-arrow">›</span>
+          </button>
           <div class="menu-secondary">
             <button class="btn btn--ghost" data-action="open-bestiary">${icon('book')} <span>Бестиарий</span> <span class="pill">15 + 1</span></button>
             <button class="btn btn--ghost" data-action="open-howto">${icon('help')} <span>Как играть</span></button>
@@ -212,20 +226,22 @@ export function heroSelectTemplate(p: HeroSelectParams): string {
     <div class="select-topbar">
       <button class="btn btn--ghost btn--icon-text" data-action="back-menu">${icon('back')} <span>В меню</span></button>
       <div class="select-mode-chip select-mode-chip--${p.mode}">
-        ${icon(p.mode === 'story' ? 'flame' : 'infinity')} <span>${modeLabel(p.mode)}</span>
+        ${icon(p.mode === 'story' ? 'flame' : p.mode === 'endless' ? 'infinity' : 'bug')} <span>${modeLabel(p.mode)}</span>
       </div>
       <div class="sound-toggles">${soundButtons(p.musicEnabled, p.soundEnabled)}</div>
     </div>
     <div class="select-inner">
       <header class="select-header">
         <div>
-          <p class="eyebrow">${p.mode === 'story' ? 'Сюжетный режим' : 'Бесконечный режим'}</p>
+          <p class="eyebrow">${modeLabel(p.mode)}</p>
           <h2>Выбери героя</h2>
         </div>
         <p class="select-lead">${
           p.mode === 'story'
             ? 'Продержись 5 минут, победи Пожирателя Сумрака и верни рассвет. Ошибки прощаются — до первого рассвета.'
-            : 'Никакого финиша: каждая волна сильнее, а босс возвращается каждые 5 волн. Сколько ты протянешь?'
+            : p.mode === 'endless'
+              ? 'Никакого финиша: каждая волна сильнее, а босс возвращается каждые 5 волн. Сколько ты протянешь?'
+              : 'Песочница: враги не появляются сами — собирай группы в редакторе, вызывай их клавишами 1–0 и свободно меняй атрибуты и артефакты.'
         }</p>
       </header>
       <div class="hero-cards" role="listbox" aria-label="Выбор героя">
@@ -298,7 +314,7 @@ export function heroDetailHtml(heroId: HeroId, mode: ModeId): string {
       </div>
       <button class="btn btn--primary btn--start" data-action="start-run">
         <span class="btn-ic btn-ic--round">${icon('play')}</span>
-        <span class="btn-body"><strong>В бой!</strong><small>${hero.name} · ${mode === 'story' ? 'Сюжетный режим' : 'Бесконечный режим'}</small></span>
+        <span class="btn-body"><strong>${mode === 'debug' ? 'В песочницу!' : 'В бой!'}</strong><small>${hero.name} · ${mode === 'story' ? 'Сюжетный режим' : mode === 'endless' ? 'Бесконечный режим' : 'Debug Mode'}</small></span>
         <span class="btn-arrow">›</span>
       </button>
     </div>`;
@@ -723,7 +739,7 @@ export function pauseTemplate(p: PauseParams): string {
         <div class="pause-actions">
           <button class="btn btn--primary" data-action="resume">${icon('play')} <span>Продолжить</span> <kbd>Esc</kbd></button>
           <button class="btn btn--soft pause-artifacts-btn" data-action="pause-artifacts">${icon('book')} <span>Мои артефакты</span> <b class="pause-artifacts-count">${p.artifacts.length}/${ARTIFACT_LIST.length}</b></button>
-          ${p.debug ? `<button class="btn btn--soft pause-debug-btn" data-action="debug-toggle">${icon('bug')} <span>Дебаг-панель</span> <kbd>F2</kbd></button>` : ''}
+          ${p.debug ? `<button class="btn btn--soft pause-debug-btn" data-action="debug-toggle">${icon('bug')} <span>Редактор Debug Mode</span> <kbd>F2</kbd></button>` : ''}
           <button class="btn btn--soft" data-action="restart">${icon('refresh')} <span>Начать заново</span></button>
           <button class="btn btn--soft" data-action="change-hero">${icon('star')} <span>Сменить героя</span></button>
           <button class="btn btn--soft" data-action="back-menu">${icon('home')} <span>В меню</span></button>
@@ -771,115 +787,161 @@ export function pauseArtifactsTemplate(artifacts: ArtifactId[]): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Отладочная панель (только npm run dev)
+//  Debug Mode — редактор групп врагов, атрибутов и артефактов
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface DebugPanelParams {
+export interface DebugEditorParams {
+  heroName: string;
   attrs: Record<AttrId, number>;
   artifacts: ArtifactId[];
-  selectedArtifact: ArtifactId | null;
-  selectedEnemy: AnyEnemyKind;
+  slots: DebugSlots;
+  draft: DebugEnemyCounts;
+  activeSlot: number;
+  notice: string;
   livingCount: number;
-  groups: SavedEnemyGroup[];
 }
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 }
 
-function debugGroupComposition(entries: SavedEnemyGroup['enemies']): string {
-  return entries
-    .map((entry) => {
-      const def = getEnemyDef(entry.kind);
-      return `<span class="debug-group-chip" style="--dc:${def.color}"><i></i>${def.name} ×${entry.count}</span>`;
-    })
-    .join('');
+function debugSlotTitle(slot: DebugEnemyCounts | null): string {
+  if (!slot) return 'Слот пуст';
+  const parts = ALL_ENEMY_DEFS.filter((def) => (slot[def.kind] ?? 0) > 0).map((def) => `${def.name} ×${slot[def.kind]}`);
+  return parts.length > 0 ? parts.join(', ') : 'Слот пуст';
 }
 
-export function debugPanelTemplate(p: DebugPanelParams): string {
-  const unowned = ARTIFACT_LIST.filter((art) => !p.artifacts.includes(art.id));
-  const artifactOptions =
-    unowned.length > 0
-      ? unowned
-          .map(
-            (art) =>
-              `<option value="${art.id}" ${art.id === p.selectedArtifact ? 'selected' : ''}>${art.icon} ${art.name}</option>`,
-          )
-          .join('')
-      : `<option value="">Все артефакты собраны</option>`;
-  const enemyOption = (kind: AnyEnemyKind, label: string): string =>
-    `<option value="${kind}" ${kind === p.selectedEnemy ? 'selected' : ''}>${label}</option>`;
-  const ownedArtifacts = p.artifacts
-    .map((id) => {
-      const art = getArtifact(id);
-      return `<span class="debug-owned-artifact" style="--art-color:${art.color}" title="${art.name}: ${art.description}">${art.icon}</span>`;
+function debugEnemyCard(def: EnemyDef, draft: DebugEnemyCounts, draftTotal: number): string {
+  const count = draft[def.kind] ?? 0;
+  const max = debugMaxCountForKind(def.kind);
+  const atLimit = count >= max || draftTotal >= DEBUG_GROUP_TOTAL_LIMIT;
+  return `
+    <article class="debug-enemy-card ${count > 0 ? 'is-selected' : ''}" data-debug-enemy="${def.kind}" style="--enemy-color:${def.color}">
+      <div class="debug-enemy-portrait"><canvas data-debug-portrait="${def.kind}" width="128" height="128" aria-hidden="true"></canvas></div>
+      <div class="debug-enemy-info">
+        <strong>${def.name}</strong>
+        <span>${def.hp} HP · макс. ${max}</span>
+      </div>
+      <div class="debug-count-row">
+        <button type="button" class="debug-count-btn debug-count-btn--minus" data-action="debug-count" data-kind="${def.kind}" data-delta="-1" ${count <= 0 ? 'disabled' : ''} aria-label="Уменьшить: ${def.name}">−</button>
+        <output class="debug-count-value" data-debug-count="${def.kind}">${count}</output>
+        <button type="button" class="debug-count-btn debug-count-btn--plus" data-action="debug-count" data-kind="${def.kind}" data-delta="1" ${atLimit ? 'disabled' : ''} aria-label="Увеличить: ${def.name}">+</button>
+      </div>
+    </article>`;
+}
+
+export function debugEditorTemplate(p: DebugEditorParams): string {
+  const draftTotal = debugCountTotal(p.draft);
+  const slotButtons = p.slots
+    .map((slot, index) => {
+      const total = slot ? debugCountTotal(slot) : 0;
+      const key = debugSlotKeyLabel(index);
+      const active = index === p.activeSlot;
+      const title = debugSlotTitle(slot);
+      return `
+        <button type="button" class="debug-slot-btn ${active ? 'is-active' : ''} ${total > 0 ? 'has-group' : ''}" data-action="debug-slot-load" data-slot="${index}" title="Слот ${index + 1} (клавиша ${key}): ${escapeHtml(title)}" aria-label="Загрузить слот ${index + 1}">
+          <span class="debug-slot-key">${key}</span>
+          <span class="debug-slot-total">${total > 0 ? `${total}` : '—'}</span>
+        </button>`;
     })
     .join('');
-  const groupsHtml =
-    p.groups.length === 0
-      ? `<p class="debug-empty">Сохранённых групп пока нет. Призови врагов и нажми «Сохранить группу».</p>`
-      : p.groups
-          .map(
-            (group) => `
-            <div class="debug-group">
-              <button class="debug-group-main" data-action="debug-summon-group" data-group-id="${escapeHtml(group.id)}" title="Призвать группу одним нажатием">
-                <span class="debug-group-name">${icon('skull')} ${escapeHtml(group.name)}</span>
-                <span class="debug-group-comp">${debugGroupComposition(group.enemies)}</span>
-              </button>
-              <button class="debug-group-del" data-action="debug-delete-group" data-group-id="${escapeHtml(group.id)}" title="Удалить группу" aria-label="Удалить группу ${escapeHtml(group.name)}">${icon('close')}</button>
-            </div>`,
-          )
-          .join('');
+
+  const enemyCards = [
+    { title: 'Твари', defs: ENEMY_DEF_LIST },
+    { title: 'Минибоссы', defs: MINIBOSS_LIST },
+    { title: 'Финальный босс', defs: [BOSS_DEF] },
+  ]
+    .map(
+      (group) => `
+        <div class="debug-enemy-group">
+          <h4>${group.title}</h4>
+          <div class="debug-enemy-grid">${group.defs.map((def) => debugEnemyCard(def, p.draft, draftTotal)).join('')}</div>
+        </div>`,
+    )
+    .join('');
+
+  const attrRows = ATTR_LIST.map((attr) => {
+    const val = p.attrs[attr.id];
+    return `
+      <div class="debug-attr-row" style="--attr-color:${attr.color}">
+        <span class="debug-attr-ic">${attr.icon}</span>
+        <span class="debug-attr-name">${attr.name}</span>
+        <button type="button" class="debug-step" data-action="debug-attr" data-attr="${attr.id}" data-delta="-1" ${val <= ATTR_MIN ? 'disabled' : ''} aria-label="Уменьшить ${attr.name}">−</button>
+        <output class="debug-attr-value" data-debug-attr-value="${attr.id}">${val}</output>
+        <button type="button" class="debug-step" data-action="debug-attr" data-attr="${attr.id}" data-delta="1" ${val >= ATTR_MAX ? 'disabled' : ''} aria-label="Увеличить ${attr.name}">+</button>
+      </div>`;
+  }).join('');
+
+  const artifactTiles = ARTIFACT_LIST.map((art) => {
+    const owned = p.artifacts.includes(art.id);
+    return `
+      <button type="button" class="debug-artifact-tile rarity--${art.rarity} ${owned ? 'is-owned' : ''}" style="--art-color:${art.color}" data-action="debug-artifact" data-artifact="${art.id}" title="${art.name}: ${art.description}" aria-pressed="${owned}">
+        <span class="debug-artifact-ic">${art.icon}</span>
+        <span class="debug-artifact-name">${art.name}</span>
+      </button>`;
+  }).join('');
+
+  const notice = p.notice || 'Собери состав кнопками + и −, сохрани в слот через Ctrl+1…0, затем вызывай группы клавишами 1…0.';
   return `
-    <section class="debug-panel" data-debug-panel aria-label="Отладочная панель">
-      <header class="debug-panel-head">
-        <span class="debug-panel-title">${icon('bug')} Отладка <b>DEV</b></span>
-        <button class="debug-close" data-action="debug-close" title="Закрыть (F2)" aria-label="Закрыть отладочную панель">${icon('close')}</button>
-      </header>
-      <div class="debug-panel-scroll">
-        <section class="debug-section">
-          <h3>Атрибуты</h3>
-          <div class="debug-attr-list">
-            ${ATTR_LIST.map((attr) => {
-              const val = p.attrs[attr.id];
-              return `<div class="debug-attr-row" style="--attr-color:${attr.color}">
-                <span class="debug-attr-ic">${attr.icon}</span>
-                <span class="debug-attr-name">${attr.name}</span>
-                <button class="debug-step" data-action="debug-attr" data-attr="${attr.id}" data-delta="-1" ${val <= ATTR_MIN ? 'disabled' : ''} aria-label="Уменьшить ${attr.name}">−</button>
-                <output class="debug-attr-val" data-debug-attr-value="${attr.id}">${val}</output>
-                <button class="debug-step" data-action="debug-attr" data-attr="${attr.id}" data-delta="1" ${val >= ATTR_MAX ? 'disabled' : ''} aria-label="Увеличить ${attr.name}">+</button>
-              </div>`;
-            }).join('')}
+    <div class="modal-backdrop modal-backdrop--debug">
+      <div class="modal debug-editor" role="dialog" aria-modal="true" aria-label="Debug Mode — редактор">
+        <header class="debug-editor-head">
+          <div class="debug-editor-title">
+            <span class="debug-editor-badge">${icon('bug')} DEBUG MODE · ${escapeHtml(p.heroName)}</span>
+            <h2>Песочница</h2>
+            <p>Враги не появляются сами. Составь группы и вызывай их клавишами <kbd>1</kbd>–<kbd>0</kbd>. Настройки применяются сразу.</p>
           </div>
-        </section>
+          <button type="button" class="btn btn--primary debug-editor-close" data-action="debug-close">${icon('play')} <span>В бой</span> <kbd>F2</kbd></button>
+        </header>
+        <div class="debug-editor-notice" data-debug-notice>${escapeHtml(notice)}</div>
+        <div class="debug-editor-scroll">
+          <section class="debug-editor-section">
+            <div class="debug-editor-section-head">
+              <h3>Группы врагов · слоты 1–10</h3>
+              <span class="debug-editor-meta">В черновике: ${draftTotal}/${DEBUG_GROUP_TOTAL_LIMIT} · На поле: ${p.livingCount}</span>
+            </div>
+            <div class="debug-slot-row" role="group" aria-label="Слоты групп">${slotButtons}</div>
+            <div class="debug-draft-actions">
+              <button type="button" class="debug-btn debug-btn--primary" data-action="debug-save-slot">${icon('check')} Сохранить в слот ${debugSlotKeyLabel(p.activeSlot)}</button>
+              <button type="button" class="debug-btn" data-action="debug-clear-draft">Очистить черновик</button>
+              <button type="button" class="debug-btn debug-btn--danger" data-action="debug-clear-field">Убрать врагов с поля</button>
+              <span class="debug-draft-hint">Слот: <strong>${p.activeSlot + 1}</strong> (клавиша <kbd>${debugSlotKeyLabel(p.activeSlot)}</kbd>) · Ctrl+<kbd>1</kbd>…<kbd>0</kbd> — сохранить в слот · <kbd>1</kbd>…<kbd>0</kbd> — вызвать</span>
+            </div>
+          </section>
 
-        <section class="debug-section">
-          <h3>Артефакты <span class="debug-count">${p.artifacts.length}/${ARTIFACT_LIST.length}</span></h3>
-          <div class="debug-control-row">
-            <select class="debug-select" data-debug-select="artifact" aria-label="Артефакт для добавления" ${unowned.length === 0 ? 'disabled' : ''}>${artifactOptions}</select>
-            <button class="debug-btn debug-btn--primary" data-action="debug-grant-artifact" ${unowned.length === 0 ? 'disabled' : ''}>Добавить</button>
-          </div>
-          ${p.artifacts.length > 0 ? `<div class="debug-owned-artifacts" aria-label="Собранные артефакты">${ownedArtifacts}</div>` : ''}
-        </section>
+          <section class="debug-editor-section">
+            <div class="debug-editor-section-head">
+              <h3>Состав группы: все противники</h3>
+              <span class="debug-editor-meta">Счётчики — целые неотрицательные числа</span>
+            </div>
+            ${enemyCards}
+          </section>
 
-        <section class="debug-section">
-          <h3>Противники</h3>
-          <div class="debug-control-row">
-            <select class="debug-select" data-debug-select="enemy" aria-label="Противник для призыва">
-              <optgroup label="Твари">${ENEMY_DEF_LIST.map((def) => enemyOption(def.kind, def.name)).join('')}</optgroup>
-              <optgroup label="Минибоссы">${MINIBOSS_LIST.map((def) => enemyOption(def.kind, def.name)).join('')}</optgroup>
-              <optgroup label="Босс">${enemyOption(BOSS_DEF.kind, BOSS_DEF.name)}</optgroup>
-            </select>
-            <button class="debug-btn debug-btn--primary" data-action="debug-summon-enemy">Призвать</button>
+          <div class="debug-editor-columns">
+            <section class="debug-editor-section debug-editor-section--attrs">
+              <div class="debug-editor-section-head">
+                <h3>Атрибуты</h3>
+                <span class="debug-editor-meta">Свободная прокачка 1–10</span>
+              </div>
+              <div class="debug-attr-list">${attrRows}</div>
+            </section>
+            <section class="debug-editor-section debug-editor-section--artifacts">
+              <div class="debug-editor-section-head">
+                <h3>Артефакты</h3>
+                <span class="debug-editor-meta">${p.artifacts.length}/${ARTIFACT_LIST.length} · нажми, чтобы добавить или убрать</span>
+              </div>
+              <div class="debug-artifact-grid">${artifactTiles}</div>
+            </section>
           </div>
-          <button class="debug-btn debug-btn--wide debug-save-group" data-action="debug-save-group" ${p.livingCount === 0 ? 'disabled' : ''}>
-            <span data-debug-save-label>Сохранить группу (${p.livingCount})</span>
-          </button>
-          <p class="debug-hint">Сохраняет всех живых противников на поле. Нажми на группу ниже, чтобы призвать её одним нажатием.</p>
-          <div class="debug-groups">${groupsHtml}</div>
-        </section>
+        </div>
+        <footer class="debug-editor-foot">
+          <span><kbd>1</kbd>–<kbd>0</kbd> — вызвать группу из слота</span>
+          <span><kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>0</kbd> — сохранить черновик в слот</span>
+          <span><kbd>F2</kbd> — открыть/закрыть редактор</span>
+          <span><kbd>Esc</kbd> — закрыть редактор</span>
+        </footer>
       </div>
-    </section>`;
+    </div>`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -920,7 +982,9 @@ function statCards(stats: RunStats, primaryLabel: string): string {
   const bossCard =
     stats.mode === 'endless'
       ? `<div class="res-stat"><span>Боссов повержено</span><strong>${stats.bossKills}</strong></div>`
-      : `<div class="res-stat"><span>Волна</span><strong>${stats.wave} / ${STORY_WAVE_COUNT}</strong></div>`;
+      : stats.mode === 'debug'
+        ? `<div class="res-stat"><span>Режим</span><strong>Debug</strong></div>`
+        : `<div class="res-stat"><span>Волна</span><strong>${stats.wave} / ${STORY_WAVE_COUNT}</strong></div>`;
   return `
     <div class="res-stat res-stat--score"><span>${primaryLabel}</span><strong>${formatScore(stats.score)}</strong></div>
     <div class="res-stat"><span>Время в ночи</span><strong>${formatTime(stats.time)}</strong></div>
@@ -965,21 +1029,30 @@ export function resultTemplate(p: ResultParams): string {
       </section>`;
   }
   const endless = stats.mode === 'endless';
+  const debug = stats.mode === 'debug';
   return `
     <section class="screen screen--result screen--defeat" data-screen="result">
       <div class="defeat-fog" aria-hidden="true"></div>
       <div class="result-card result-card--defeat">
-        <div class="result-emblem result-emblem--moon">${icon('moon')}</div>
-        <p class="eyebrow">${endless ? 'Бесконечный режим' : 'Сюжетный режим'}</p>
-        <h2 class="result-title">${endless ? 'Ночь всё не кончается…' : 'Сумрак победил…'}</h2>
+        <div class="result-emblem result-emblem--moon">${icon(debug ? 'bug' : 'moon')}</div>
+        <p class="eyebrow">${debug ? 'Debug Mode · Песочница' : endless ? 'Бесконечный режим' : 'Сюжетный режим'}</p>
+        <h2 class="result-title">${debug ? 'Песочница прервана…' : endless ? 'Ночь всё не кончается…' : 'Сумрак победил…'}</h2>
         <p class="result-epilogue">${
-          endless
-            ? `Ты продержался ${formatTime(stats.time)} и пережил ${stats.wave} ${pluralWaves(stats.wave)}. Твари из леса ещё долго будут вспоминать твоё имя.`
-            : `Ты дошёл до ${stats.wave}-й волны из ${STORY_WAVE_COUNT}. Совсем чуть-чуть не хватило до рассвета — попробуй ещё, у тебя получится!`
+          debug
+            ? `Ты продержался ${formatTime(stats.time)} в Debug Mode и убил ${stats.kills} противников. Возвращайся в песочницу — слоты групп сохранены.`
+            : endless
+              ? `Ты продержался ${formatTime(stats.time)} и пережил ${stats.wave} ${pluralWaves(stats.wave)}. Твари из леса ещё долго будут вспоминать твоё имя.`
+              : `Ты дошёл до ${stats.wave}-й волны из ${STORY_WAVE_COUNT}. Совсем чуть-чуть не хватило до рассвета — попробуй ещё, у тебя получится!`
         }</p>
         <div class="result-hero-line"><span style="--hc:${hero.colors.ui}">${hero.name}</span> · ${hero.title}</div>
-        ${newRecord ? `<div class="record-badge record-badge--violet">${icon('trophy')} Новый рекорд ${endless ? 'бесконечного режима' : 'сюжетного режима'}!</div>` : `<div class="record-plain">Лучший счёт: <strong>${formatScore(best)}</strong></div>`}
-        <div class="result-stats">${statCards(stats, 'Итоговый счёт')}</div>
+        ${
+          debug
+            ? `<div class="record-plain">Debug Mode · рекорды не сохраняются</div>`
+            : newRecord
+              ? `<div class="record-badge record-badge--violet">${icon('trophy')} Новый рекорд ${endless ? 'бесконечного режима' : 'сюжетного режима'}!</div>`
+              : `<div class="record-plain">Лучший счёт: <strong>${formatScore(best)}</strong></div>`
+        }
+        <div class="result-stats">${statCards(stats, debug ? 'Счёт песочницы' : 'Итоговый счёт')}</div>
         <div class="result-abilities-wrap">
           <span class="result-sub">Открытые способности</span>
           <div class="result-abilities">${abilityIcons(stats.abilities)}</div>
