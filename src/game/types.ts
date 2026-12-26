@@ -105,7 +105,17 @@ export type ProjectileTeam = 'player' | 'enemy';
 
 export type HazardKind = 'spore' | 'telegraph' | 'poison_cloud';
 
-export type DelayedBlastSource = 'enemy' | 'bomber' | 'meteor' | 'shockwave' | 'phantom' | 'bomb' | 'miniboss';
+export type DelayedBlastSource =
+  | 'enemy'
+  | 'bomber'
+  | 'meteor'
+  | 'shockwave'
+  | 'phantom'
+  | 'bomb'
+  | 'miniboss'
+  | 'icicle'
+  | 'talisman'
+  | 'talisman_extra';
 
 // ── Описания (статические данные) ────────────────────────────────────────────
 
@@ -222,15 +232,6 @@ export interface SplashSpec {
   frac: number;
 }
 
-export interface DashBlastSpec {
-  radius: number;
-  damageMult: number;
-  element: ElementId;
-  slowFactor?: number;
-  slowDuration?: number;
-  stunDuration?: number;
-}
-
 export interface AuraSpec {
   radius: number;
   /** Базовый урон в секунду (до множителей) */
@@ -342,11 +343,26 @@ export interface DerivedStats {
   slashWave: boolean;
   dashCharges: number;
   dashCooldownMult: number;
+  /** Множитель длины рывка (Ловкость 3 Мольфара) */
+  dashDistanceMult: number;
+  /** Расширенная неуязвимость после рывка (Ловкость 10 Искры) */
   phantomDash: boolean;
-  dashBlast: DashBlastSpec | null;
-  bladeStormEvery: number;
-  bladeStormCount: number;
-  bladeStormFrac: number;
+  /** Круговой залп болтов при рывке: 0 / 8 / 16 (Искра, Ловкость 6/10) */
+  dashRingShots: number;
+  /** Бомбы при рывке: 0 — нет, 1 — на месте старта, 3 — треугольником (Бум, Ловкость 6/10) */
+  dashBombCount: number;
+  /** Морозный конус за спиной при рывке (Вьюга, Ловкость 6) */
+  dashFrostCone: boolean;
+  /** Число льдинок вдоль траектории рывка (Вьюга, Ловкость 10) */
+  dashIcicleCount: number;
+  /** Урон автоатаки всем врагам, через которых прошёл рывок (Клык, Ловкость 6) */
+  dashSlashThrough: boolean;
+  /** Усиленный взмах перед рывком (Клык, Ловкость 10) */
+  dashSlashEmpowered: boolean;
+  /** Талисман молнии на месте старта рывка (Мольфар, Ловкость 6) */
+  dashTalisman: boolean;
+  /** Дополнительные молнии вокруг талисмана (Мольфар, Ловкость 10) */
+  dashTalismanEchoes: number;
   aura: AuraSpec | null;
   periodicStrike: PeriodicStrikeSpec | null;
   periodicNova: PeriodicNovaSpec | null;
@@ -658,6 +674,11 @@ export interface DelayedBlast {
   stunDuration?: number;
   element?: ElementId;
   infusions?: ElementId[];
+  /** Талисман Мольфара: сколько дополнительных молний призвать после основного удара */
+  echoCount?: number;
+  echoDamage?: number;
+  echoRadius?: number;
+  echoSpread?: number;
 }
 
 export interface Particle {

@@ -308,12 +308,34 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     expect(s.maxHp).toBe(hero.baseHp + 30);
   });
 
-  it('applies common agility and vitality thresholds for every hero', () => {
+  it('applies unique first agility thresholds per hero', () => {
+    const iskra3 = deriveStats(HEROES.iskra, attrs(1, 3, 1, 1));
+    expect(iskra3.dashCharges).toBe(2);
+    expect(iskra3.dashCooldownMult).toBeCloseTo(1);
+    expect(iskra3.moveSpeed).toBeCloseTo(HEROES.iskra.moveSpeed * (1 + 0.03 * 2));
+
+    const klyk3 = deriveStats(HEROES.klyk, attrs(1, 3, 1, 1));
+    expect(klyk3.dashCharges).toBe(2);
+    expect(klyk3.dashCooldownMult).toBeCloseTo(1);
+    expect(klyk3.moveSpeed).toBeCloseTo(HEROES.klyk.moveSpeed * (1 + 0.03 * 2));
+
+    const bum3 = deriveStats(HEROES.bum, attrs(1, 3, 1, 1));
+    expect(bum3.dashCharges).toBe(1);
+    expect(bum3.dashCooldownMult).toBeCloseTo(1);
+    expect(bum3.moveSpeed).toBeCloseTo(HEROES.bum.moveSpeed * (1 + 0.03 * 2) * 1.15);
+
+    const vyuga3 = deriveStats(HEROES.vyuga, attrs(1, 3, 1, 1));
+    expect(vyuga3.dashCharges).toBe(1);
+    expect(vyuga3.dashCooldownMult).toBeCloseTo(0.8);
+
+    const molfar3 = deriveStats(HEROES.molfar, attrs(1, 3, 1, 1));
+    expect(molfar3.dashCharges).toBe(1);
+    expect(molfar3.dashCooldownMult).toBeCloseTo(1);
+    expect(molfar3.dashDistanceMult).toBeCloseTo(1.2);
+  });
+
+  it('applies common vitality thresholds for every hero', () => {
     for (const hero of HERO_LIST) {
-      const a3 = deriveStats(hero, attrs(1, 3, 1, 1));
-      expect(a3.dashCharges).toBe(2);
-      expect(a3.dashCooldownMult).toBeCloseTo(0.75);
-      expect(a3.dashBlast).toBeNull();
       const v3 = deriveStats(hero, attrs(1, 1, 3, 1));
       // У Вьюги регенерация «Стылой крови» фиксирована на 1 HP/с и не зависит от модификаторов
       expect(v3.regen).toBeCloseTo(hero.id === 'vyuga' ? 1 : 0.1 + 0.24 + 1.2);
@@ -379,31 +401,63 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
 
   it('gives each hero a unique agility threshold kit', () => {
     const iskra6 = deriveStats(HEROES.iskra, attrs(1, 6, 1, 1));
-    expect(iskra6.dashBlast).toMatchObject({ radius: 95, damageMult: 1.6, element: 'fire' });
-    expect(iskra6.bladeStormEvery).toBe(0);
+    expect(iskra6.dashRingShots).toBe(8);
+    expect(iskra6.dashCharges).toBe(2);
+    expect(iskra6.phantomDash).toBe(false);
     const iskra10 = deriveStats(HEROES.iskra, attrs(1, 10, 1, 1));
     expect(iskra10.phantomDash).toBe(true);
-    expect(iskra10.dashBlast).toMatchObject({ radius: 125, damageMult: 2.3, element: 'fire' });
-    expect(iskra10.moveSpeed).toBeCloseTo(HEROES.iskra.moveSpeed * (1 + 0.03 * 9) * 1.15);
+    expect(iskra10.dashRingShots).toBe(16);
+    expect(iskra10.moveSpeed).toBeCloseTo(HEROES.iskra.moveSpeed * (1 + 0.03 * 9));
 
     const bum6 = deriveStats(HEROES.bum, attrs(1, 6, 1, 1));
-    expect(bum6.dashBlast).toMatchObject({ radius: 100, element: 'fire' });
-    const molfar6 = deriveStats(HEROES.molfar, attrs(1, 6, 1, 1));
-    expect(molfar6.dashBlast).toMatchObject({ radius: 100, element: 'storm' });
+    expect(bum6.dashBombCount).toBe(1);
+    expect(bum6.phantomDash).toBe(false);
+    const bum10 = deriveStats(HEROES.bum, attrs(1, 10, 1, 1));
+    expect(bum10.dashBombCount).toBe(3);
+    expect(bum10.phantomDash).toBe(false);
 
     const vyuga6 = deriveStats(HEROES.vyuga, attrs(1, 6, 1, 1));
-    expect(vyuga6.bladeStormEvery).toBe(5);
-    expect(vyuga6.bladeStormCount).toBe(6);
-    expect(vyuga6.dashBlast).toBeNull();
+    expect(vyuga6.dashFrostCone).toBe(true);
+    expect(vyuga6.dashIcicleCount).toBe(0);
+    expect(vyuga6.dashCharges).toBe(1);
     const vyuga10 = deriveStats(HEROES.vyuga, attrs(1, 10, 1, 1));
-    expect(vyuga10.phantomDash).toBe(true);
-    expect(vyuga10.dashBlast).toMatchObject({ radius: 120, element: 'frost', slowFactor: 0.6, slowDuration: 1.6 });
+    expect(vyuga10.dashFrostCone).toBe(true);
+    expect(vyuga10.dashIcicleCount).toBe(5);
+    expect(vyuga10.phantomDash).toBe(false);
 
     const klyk6 = deriveStats(HEROES.klyk, attrs(1, 6, 1, 1));
-    expect(klyk6.bladeStormEvery).toBe(5);
-    expect(klyk6.bladeStormCount).toBe(8);
+    expect(klyk6.dashSlashThrough).toBe(true);
+    expect(klyk6.dashSlashEmpowered).toBe(false);
+    expect(klyk6.dashCharges).toBe(2);
     const klyk10 = deriveStats(HEROES.klyk, attrs(1, 10, 1, 1));
-    expect(klyk10.dashBlast).toMatchObject({ radius: 115, damageMult: 2.0, element: 'poison' });
+    expect(klyk10.dashSlashEmpowered).toBe(true);
+    expect(klyk10.phantomDash).toBe(false);
+
+    const molfar6 = deriveStats(HEROES.molfar, attrs(1, 6, 1, 1));
+    expect(molfar6.dashTalisman).toBe(true);
+    expect(molfar6.dashTalismanEchoes).toBe(0);
+    const molfar10 = deriveStats(HEROES.molfar, attrs(1, 10, 1, 1));
+    expect(molfar10.dashTalismanEchoes).toBe(9);
+    expect(molfar10.phantomDash).toBe(false);
+    expect(molfar10.dashCharges).toBe(1);
+  });
+
+  it('describes the reworked agility abilities in the ability list', () => {
+    expect(getHeroAbilityAt('iskra', 'agility', 3)?.description).toContain('+1 заряд рывка');
+    expect(getHeroAbilityAt('iskra', 'agility', 3)?.description).toContain('не меняется');
+    expect(getHeroAbilityAt('iskra', 'agility', 6)?.description).toContain('8 последовательных болтов');
+    expect(getHeroAbilityAt('iskra', 'agility', 10)?.description).toContain('16 болтов');
+    expect(getHeroAbilityAt('bum', 'agility', 3)?.description).toContain('+15%');
+    expect(getHeroAbilityAt('bum', 'agility', 6)?.description).toContain('бомбу на месте');
+    expect(getHeroAbilityAt('bum', 'agility', 10)?.description).toContain('треугольника');
+    expect(getHeroAbilityAt('vyuga', 'agility', 3)?.description).toContain('−20%');
+    expect(getHeroAbilityAt('vyuga', 'agility', 6)?.description).toContain('конусе');
+    expect(getHeroAbilityAt('vyuga', 'agility', 10)?.description).toContain('5 льдинок');
+    expect(getHeroAbilityAt('klyk', 'agility', 6)?.description).toContain('через которых проходит');
+    expect(getHeroAbilityAt('klyk', 'agility', 10)?.description).toContain('150%');
+    expect(getHeroAbilityAt('molfar', 'agility', 3)?.description).toContain('+20%');
+    expect(getHeroAbilityAt('molfar', 'agility', 6)?.description).toContain('талисман');
+    expect(getHeroAbilityAt('molfar', 'agility', 10)?.description).toContain('9 молний');
   });
 
   it('gives each hero unique arcana thresholds - no shared meteor for the wolf', () => {
