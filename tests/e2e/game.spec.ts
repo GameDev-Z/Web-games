@@ -1782,6 +1782,549 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(vyugaAfter.slowed).toBe(true);
   });
 
+  test('Ловкость Искры: +1 заряд без ускорения перезарядки, 8 болтов по кругу на 6 и 16 с неуязвимостью на 10', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('iskra', 'story'));
+    await page.waitForTimeout(150);
+
+    const a3 = await page.evaluate(() => {
+      const g = window.__game;
+      g.mode = 'debug';
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.debugApplyBuild({ power: 1, agility: 3, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      return {
+        charges: g.player.maxDashCharges,
+        cooldown: g.stats.dashCooldownMult,
+        shots: g.stats.dashRingShots,
+      };
+    });
+    expect(a3.charges).toBe(2);
+    expect(a3.cooldown).toBeCloseTo(1);
+    expect(a3.shots).toBe(0);
+
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.debugApplyBuild({ power: 1, agility: 6, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.projectiles = [];
+      g.player.attackTimer = 9999;
+      g.player.dashCharges = g.player.maxDashCharges;
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+    });
+    await page.waitForFunction(
+      () => window.__game.projectiles.filter((pr) => pr.kind === 'bolt' && pr.team === 'player').length > 0,
+      null,
+      { polling: 20, timeout: 2000 },
+    );
+    const mid = await page.evaluate(() => ({
+      bolts: window.__game.projectiles.filter((pr) => pr.kind === 'bolt' && pr.team === 'player').length,
+    }));
+    expect(mid.bolts).toBeGreaterThan(0);
+    expect(mid.bolts).toBeLessThan(8);
+    await page.waitForFunction(
+      () => window.__game.projectiles.filter((pr) => pr.kind === 'bolt' && pr.team === 'player').length >= 8,
+      null,
+      { polling: 20, timeout: 2000 },
+    );
+    const a6 = await page.evaluate(() => {
+      const g = window.__game;
+      return {
+        bolts: g.projectiles.filter((pr) => pr.kind === 'bolt' && pr.team === 'player').length,
+        phantom: g.stats.phantomDash,
+      };
+    });
+    expect(a6.bolts).toBe(8);
+    expect(a6.phantom).toBe(false);
+
+    const a10 = await page.evaluate(() => {
+      const g = window.__game;
+      g.debugApplyBuild({ power: 1, agility: 10, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.projectiles = [];
+      g.player.attackTimer = 9999;
+      g.player.dashCharges = g.player.maxDashCharges;
+      g.player.invuln = 0;
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      return { invuln: g.player.invuln, shots: g.stats.dashRingShots };
+    });
+    expect(a10.shots).toBe(16);
+    expect(a10.invuln).toBeGreaterThan(0.8);
+    await page.waitForFunction(
+      () => window.__game.projectiles.filter((pr) => pr.kind === 'bolt' && pr.team === 'player').length >= 16,
+      null,
+      { polling: 20, timeout: 2500 },
+    );
+    const bolts16 = await page.evaluate(
+      () => window.__game.projectiles.filter((pr) => pr.kind === 'bolt' && pr.team === 'player').length,
+    );
+    expect(bolts16).toBe(16);
+  });
+
+  test('Ловкость Бума: скорость +15%, бомба на месте старта (6) и три бомбы треугольником (10)', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('bum', 'story'));
+    await page.waitForTimeout(150);
+
+    const a3 = await page.evaluate(() => {
+      const g = window.__game;
+      g.mode = 'debug';
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.debugApplyBuild({ power: 1, agility: 3, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      return {
+        charges: g.player.maxDashCharges,
+        cooldown: g.stats.dashCooldownMult,
+        speedRatio: g.stats.moveSpeed / (g.hero.moveSpeed * (1 + 0.03 * 2)),
+      };
+    });
+    expect(a3.charges).toBe(1);
+    expect(a3.cooldown).toBeCloseTo(1);
+    expect(a3.speedRatio).toBeCloseTo(1.15);
+
+    const a6 = await page.evaluate(() => {
+      const g = window.__game;
+      g.debugApplyBuild({ power: 1, agility: 6, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.player.dashCharges = g.player.maxDashCharges;
+      const startX = g.player.x;
+      const startY = g.player.y;
+      const target = g.debugSpawnTarget(20, 0, 1000);
+      (window as unknown as { __t: number; __startB: { x: number; y: number } }).__t = target.id;
+      (window as unknown as { __startB: { x: number; y: number } }).__startB = { x: startX, y: startY };
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      const bombs = g.projectiles.filter((pr) => pr.kind === 'bomb' && pr.lob);
+      return {
+        bombCount: bombs.length,
+        tx: bombs[0]?.lob?.tx,
+        ty: bombs[0]?.lob?.ty,
+        startX,
+        startY,
+        charges: g.player.maxDashCharges,
+      };
+    });
+    expect(a6.bombCount).toBe(1);
+    expect(a6.tx).toBeCloseTo(a6.startX, 1);
+    expect(a6.ty).toBeCloseTo(a6.startY, 1);
+    expect(a6.charges).toBe(1);
+    await page.waitForTimeout(650);
+    // Проверка урона и обычного перемещения Бума
+    const a6Damage = await page.evaluate(() => {
+      const g = window.__game;
+      const w = window as unknown as { __t: number; __startB: { x: number; y: number } };
+      const target = g.enemies.find((e) => e.id === w.__t);
+      return { hp: target?.hp ?? 0, moved: g.player.x - w.__startB.x };
+    });
+    expect(a6Damage.hp).toBeLessThan(1000);
+    expect(a6Damage.moved).toBeGreaterThan(70);
+
+    const a10 = await page.evaluate(() => {
+      const g = window.__game;
+      g.debugApplyBuild({ power: 1, agility: 10, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.player.dashCharges = g.player.maxDashCharges;
+      const startX = g.player.x;
+      const startY = g.player.y;
+      const target = g.debugSpawnTarget(20, 0, 2000);
+      (window as unknown as { __t2: number }).__t2 = target.id;
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      const bombs = g.projectiles.filter((pr) => pr.kind === 'bomb' && pr.lob);
+      return {
+        points: bombs.map((pr) => ({ x: pr.lob?.tx ?? 0, y: pr.lob?.ty ?? 0 })),
+        startX,
+        startY,
+      };
+    });
+    expect(a10.points).toHaveLength(3);
+    const avgX = a10.points.reduce((sum, p) => sum + p.x, 0) / 3;
+    const avgY = a10.points.reduce((sum, p) => sum + p.y, 0) / 3;
+    expect(avgX).toBeCloseTo(a10.startX, 1);
+    expect(avgY).toBeCloseTo(a10.startY, 1);
+    const radii = a10.points.map((p) => Math.hypot(p.x - a10.startX, p.y - a10.startY));
+    radii.forEach((r) => expect(r).toBeCloseTo(radii[0], 2));
+    expect(radii[0]).toBeGreaterThan(50);
+    const sides = [
+      Math.hypot(a10.points[0].x - a10.points[1].x, a10.points[0].y - a10.points[1].y),
+      Math.hypot(a10.points[1].x - a10.points[2].x, a10.points[1].y - a10.points[2].y),
+      Math.hypot(a10.points[2].x - a10.points[0].x, a10.points[2].y - a10.points[0].y),
+    ];
+    sides.forEach((s) => expect(s).toBeCloseTo(sides[0], 2));
+    await page.waitForTimeout(650);
+    const a10Hp = await page.evaluate(() => {
+      const g = window.__game;
+      const target = g.enemies.find((e) => e.id === (window as unknown as { __t2: number }).__t2);
+      return target?.hp ?? 0;
+    });
+    expect(a10Hp).toBeLessThan(2000);
+  });
+
+  test('Ловкость Вьюги: −20% перезарядки, морозный конус за спиной (6) и 5 льдинок вдоль рывка (10)', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('vyuga', 'story'));
+    await page.waitForTimeout(150);
+
+    const a3 = await page.evaluate(() => {
+      const g = window.__game;
+      g.mode = 'debug';
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.debugApplyBuild({ power: 1, agility: 3, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      return { charges: g.player.maxDashCharges, cooldown: g.stats.dashCooldownMult };
+    });
+    expect(a3.charges).toBe(1);
+    expect(a3.cooldown).toBeCloseTo(0.8);
+
+    const a6 = await page.evaluate(() => {
+      const g = window.__game;
+      g.debugApplyBuild({ power: 1, agility: 6, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.player.dashCharges = g.player.maxDashCharges;
+      const behind = g.debugSpawnTarget(-110, 0, 600);
+      const farBehind = g.debugSpawnTarget(-450, 0, 600);
+      const front = g.debugSpawnTarget(110, 0, 600);
+      (window as unknown as { __ids: number[] }).__ids = [behind.id, farBehind.id, front.id];
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      return { cone: g.stats.dashFrostCone };
+    });
+    expect(a6.cone).toBe(true);
+    await page.waitForTimeout(100);
+    const coneResult = await page.evaluate(() => {
+      const g = window.__game;
+      const ids = (window as unknown as { __ids: number[] }).__ids;
+      const [behind, farBehind, front] = ids.map((id) => g.enemies.find((e) => e.id === id));
+      return {
+        behindHp: behind?.hp ?? 600,
+        behindSlowed: (behind?.slowUntil ?? 0) > g.time,
+        farBehindHp: farBehind?.hp ?? 600,
+        frontHp: front?.hp ?? 600,
+      };
+    });
+    expect(coneResult.behindHp).toBeLessThan(600);
+    expect(coneResult.behindSlowed).toBe(true);
+    expect(coneResult.farBehindHp).toBe(600);
+    expect(coneResult.frontHp).toBe(600);
+
+    const a10 = await page.evaluate(() => {
+      const g = window.__game;
+      g.debugApplyBuild({ power: 1, agility: 10, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.player.dashCharges = g.player.maxDashCharges;
+      const startX = g.player.x;
+      const startY = g.player.y;
+      const target = g.debugSpawnTarget(60, 0, 1000);
+      (window as unknown as { __t: number; __start: { x: number; y: number } }).__t = target.id;
+      (window as unknown as { __start: { x: number; y: number } }).__start = { x: startX, y: startY };
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      return {
+        startX,
+        startY,
+        icicles: g.blasts
+          .filter((b) => b.source === 'icicle')
+          .map((b) => ({ x: b.x, y: b.y, delay: b.delay, radius: b.radius }))
+          .sort((a, b) => a.delay - b.delay),
+      };
+    });
+    expect(a10.icicles).toHaveLength(5);
+    expect(a10.icicles.map((i) => Number(i.delay.toFixed(2)))).toEqual([0.1, 0.2, 0.3, 0.4, 0.5]);
+    expect(a10.icicles[0].x).toBeCloseTo(a10.startX, 1);
+    expect(a10.icicles[0].y).toBeCloseTo(a10.startY, 1);
+    a10.icicles.forEach((i) => expect(i.radius).toBeCloseTo(70, 1));
+    await page.waitForTimeout(250);
+    const mid = await page.evaluate(() => {
+      const g = window.__game;
+      const last = g.blasts.find((b) => b.source === 'icicle' && b.maxDelay > 0.49);
+      return { endX: last?.x, playerX: g.player.x };
+    });
+    expect(mid.endX).toBeDefined();
+    expect(mid.endX!).toBeCloseTo(mid.playerX, 1);
+    await page.waitForTimeout(450);
+    const after = await page.evaluate(() => {
+      const g = window.__game;
+      const target = g.enemies.find((e) => e.id === (window as unknown as { __t: number }).__t);
+      return { hp: target?.hp ?? 0, iciclesLeft: g.blasts.filter((b) => b.source === 'icicle').length };
+    });
+    expect(after.hp).toBeLessThan(1000);
+    expect(after.iciclesLeft).toBe(0);
+  });
+
+  test('Ловкость Клыка: +1 заряд, урон автоатаки сквозь врагов (6) и усиленный взмах перед рывком (10)', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('klyk', 'story'));
+    await page.waitForTimeout(150);
+
+    const a3 = await page.evaluate(() => {
+      const g = window.__game;
+      g.mode = 'debug';
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.debugApplyBuild({ power: 1, agility: 3, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      return { charges: g.player.maxDashCharges, cooldown: g.stats.dashCooldownMult };
+    });
+    expect(a3.charges).toBe(2);
+    expect(a3.cooldown).toBeCloseTo(1);
+
+    const a6 = await page.evaluate(() => {
+      const g = window.__game;
+      g.debugApplyBuild({ power: 1, agility: 6, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.player.dashCharges = g.player.maxDashCharges;
+      const onPath = g.debugSpawnTarget(70, 0, 1000);
+      const offPath = g.debugSpawnTarget(70, 140, 1000);
+      (window as unknown as { __ids: number[] }).__ids = [onPath.id, offPath.id];
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      return { through: g.stats.dashSlashThrough };
+    });
+    expect(a6.through).toBe(true);
+    await page.waitForTimeout(250);
+    const passResult = await page.evaluate(() => {
+      const g = window.__game;
+      const [onPath, offPath] = (window as unknown as { __ids: number[] }).__ids.map((id) => g.enemies.find((e) => e.id === id));
+      return { onPathHp: onPath?.hp ?? 1000, offPathHp: offPath?.hp ?? 1000 };
+    });
+    expect(passResult.onPathHp).toBeLessThan(1000);
+    expect(passResult.offPathHp).toBe(1000);
+
+    const a10 = await page.evaluate(() => {
+      const g = window.__game;
+      g.debugApplyBuild({ power: 1, agility: 10, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.player.dashCharges = g.player.maxDashCharges;
+      const inSlash = g.debugSpawnTarget(140, 0, 2000);
+      const outside = g.debugSpawnTarget(260, 0, 2000);
+      const beforeIn = inSlash.hp;
+      const beforeOut = outside.hp;
+      (window as unknown as { __ids: number[] }).__ids = [inSlash.id, outside.id];
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      return {
+        inHp: inSlash.hp,
+        outHp: outside.hp,
+        beforeIn,
+        beforeOut,
+        baseDamage: g.hero.attackDamage * g.stats.damageMult,
+        phantom: g.stats.phantomDash,
+      };
+    });
+    expect(a10.phantom).toBe(false);
+    expect(a10.beforeIn - a10.inHp).toBeCloseTo(a10.baseDamage * 1.5, 0);
+    expect(a10.outHp).toBe(a10.beforeOut);
+    await page.waitForTimeout(250);
+    const a10After = await page.evaluate(() => {
+      const g = window.__game;
+      const [inSlash, outside] = (window as unknown as { __ids: number[] }).__ids.map((id) => g.enemies.find((e) => e.id === id));
+      return { inHp: inSlash?.hp ?? 0, outsideHp: outside?.hp ?? 0 };
+    });
+    expect(a10After.inHp).toBeLessThan(a10.inHp);
+    expect(a10After.outsideHp).toBe(a10.beforeOut);
+  });
+
+  test('Ловкость Мольфара: дальность рывка +20%, талисман молнии через 1 с (6) и 9 молний по 33% (10)', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('molfar', 'story'));
+    await page.waitForTimeout(150);
+
+    const a3 = await page.evaluate(() => {
+      const g = window.__game;
+      g.mode = 'debug';
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.debugApplyBuild({ power: 1, agility: 3, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      const startX = g.player.x;
+      const expectedDistance = g.stats.moveSpeed * 3.5 * 0.17 * g.stats.dashDistanceMult;
+      g.player.dashCharges = g.player.maxDashCharges;
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      (window as unknown as { __startX: number }).__startX = startX;
+      return {
+        charges: g.player.maxDashCharges,
+        cooldown: g.stats.dashCooldownMult,
+        distanceMult: g.stats.dashDistanceMult,
+        expectedDistance,
+      };
+    });
+    expect(a3.charges).toBe(1);
+    expect(a3.cooldown).toBeCloseTo(1);
+    expect(a3.distanceMult).toBeCloseTo(1.2);
+    await page.waitForTimeout(250);
+    const dashDistance = await page.evaluate(() => window.__game.player.x - (window as unknown as { __startX: number }).__startX);
+    expect(dashDistance).toBeCloseTo(a3.expectedDistance, 0);
+
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.debugApplyBuild({ power: 1, agility: 6, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.player.dashCharges = g.player.maxDashCharges;
+      const startX = g.player.x;
+      const startY = g.player.y;
+      const target = g.debugSpawnTarget(20, 0, 1000);
+      (window as unknown as { __t: number; __m6: { x: number; y: number } }).__t = target.id;
+      (window as unknown as { __m6: { x: number; y: number } }).__m6 = { x: startX, y: startY };
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      const base = g.blasts.find((b) => b.source === 'talisman');
+      (window as unknown as { __base6: Record<string, number> | null }).__base6 = base
+        ? {
+            x: base.x,
+            y: base.y,
+            delay: base.delay,
+            radius: base.radius,
+            echoCount: base.echoCount ?? 0,
+          }
+        : null;
+    });
+    await page.waitForTimeout(450);
+    const early6 = await page.evaluate(() => {
+      const g = window.__game;
+      const w = window as unknown as {
+        __t: number;
+        __m6: { x: number; y: number };
+        __base6: { x: number; y: number; delay: number; radius: number; echoCount: number } | null;
+      };
+      const target = g.enemies.find((e) => e.id === w.__t);
+      return { hp: target?.hp ?? 0, base: w.__base6, center: w.__m6 };
+    });
+    expect(early6.base).not.toBeNull();
+    expect(early6.base!.delay).toBeCloseTo(1);
+    expect(early6.base!.radius).toBeCloseTo(100, 1);
+    expect(early6.base!.echoCount).toBe(0);
+    expect(early6.base!.x).toBeCloseTo(early6.center.x, 0);
+    expect(early6.base!.y).toBeCloseTo(early6.center.y, 0);
+    expect(early6.hp).toBe(1000);
+    await page.waitForTimeout(700);
+    const late6 = await page.evaluate(() => {
+      const g = window.__game;
+      const target = g.enemies.find((e) => e.id === (window as unknown as { __t: number }).__t);
+      return { hp: target?.hp ?? 0, talismansLeft: g.blasts.filter((b) => b.source === 'talisman').length };
+    });
+    expect(late6.hp).toBeLessThan(1000);
+    expect(late6.talismansLeft).toBe(0);
+
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.debugApplyBuild({ power: 1, agility: 10, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.player.dashCharges = g.player.maxDashCharges;
+      const startX = g.player.x;
+      const startY = g.player.y;
+      const target = g.debugSpawnTarget(10, 0, 3000);
+      const w = window as unknown as {
+        __t10: number;
+        __m10: { x: number; y: number };
+        __base10: { x: number; y: number; damage: number; echoDamage: number; echoCount: number; radius: number; echoRadius: number; echoSpread: number } | null;
+        __echoes: Array<{ delay: number; damage: number; x: number; y: number; radius: number }>;
+      };
+      w.__t10 = target.id;
+      w.__m10 = { x: startX, y: startY };
+      w.__echoes = [];
+      const seen = new Set<number>();
+      let current = g.blasts;
+      Object.defineProperty(g, 'blasts', {
+        configurable: true,
+        get: () => current,
+        set: (value: typeof g.blasts) => {
+          current = value;
+          for (const b of value) {
+            if (b.source === 'talisman_extra' && !seen.has(b.id)) {
+              seen.add(b.id);
+              w.__echoes.push({ delay: b.maxDelay, damage: b.damage, x: b.x, y: b.y, radius: b.radius });
+            }
+          }
+        },
+      });
+      (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
+      const base = g.blasts.find((b) => b.source === 'talisman');
+      w.__base10 = base
+        ? {
+            x: base.x,
+            y: base.y,
+            damage: base.damage,
+            echoDamage: base.echoDamage ?? 0,
+            echoCount: base.echoCount ?? 0,
+            radius: base.radius,
+            echoRadius: base.echoRadius ?? 0,
+            echoSpread: base.echoSpread ?? 0,
+          }
+        : null;
+    });
+    await page.waitForTimeout(800);
+    const early10 = await page.evaluate(() => {
+      const g = window.__game;
+      const target = g.enemies.find((e) => e.id === (window as unknown as { __t10: number }).__t10);
+      return { hp: target?.hp ?? 0, base: (window as unknown as { __base10: { delay?: number; echoCount: number } | null }).__base10 };
+    });
+    expect(early10.hp).toBe(3000);
+    expect(early10.base?.echoCount).toBe(9);
+    await page.waitForTimeout(900);
+    const late10 = await page.evaluate(() => {
+      const g = window.__game;
+      const w = window as unknown as {
+        __t10: number;
+        __m10: { x: number; y: number };
+        __base10: { x: number; y: number; damage: number; echoDamage: number; echoCount: number; radius: number; echoRadius: number; echoSpread: number } | null;
+        __echoes: Array<{ delay: number; damage: number; x: number; y: number; radius: number }>;
+      };
+      const target = g.enemies.find((e) => e.id === w.__t10);
+      return {
+        hp: target?.hp ?? 0,
+        base: w.__base10,
+        echoes: w.__echoes,
+        center: w.__m10,
+      };
+    });
+    expect(late10.hp).toBeLessThan(3000);
+    expect(late10.base).not.toBeNull();
+    expect(late10.base!.damage).toBeGreaterThan(0);
+    expect(late10.base!.echoDamage).toBeCloseTo(late10.base!.damage * 0.33, 3);
+    expect(late10.base!.radius).toBeCloseTo(100, 1);
+    expect(late10.base!.echoRadius).toBeCloseTo(60, 1);
+    expect(late10.base!.echoSpread).toBeCloseTo(85, 1);
+    expect(late10.echoes).toHaveLength(9);
+    expect(late10.echoes.map((e) => Number(e.delay.toFixed(2)))).toEqual([0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45]);
+    for (const echo of late10.echoes) {
+      expect(echo.damage).toBeCloseTo(late10.base!.echoDamage, 3);
+      expect(echo.radius).toBeCloseTo(60, 1);
+      const dist = Math.hypot(echo.x - late10.center.x, echo.y - late10.center.y);
+      expect(dist).toBeLessThanOrEqual(85.01);
+    }
+  });
+
   test('Debug Mode скрыт и недоступен в production-сборке', async ({ page }) => {
     // Кнопки режима нет в главном меню
     await expect(page.locator('[data-action="select-mode"][data-mode="debug"]')).toHaveCount(0);

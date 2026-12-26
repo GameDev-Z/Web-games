@@ -241,11 +241,16 @@ export function deriveStats(
     slashWave: false,
     dashCharges: 1,
     dashCooldownMult: 1,
+    dashDistanceMult: 1,
     phantomDash: false,
-    dashBlast: null,
-    bladeStormEvery: 0,
-    bladeStormCount: 6,
-    bladeStormFrac: 0.45,
+    dashRingShots: 0,
+    dashBombCount: 0,
+    dashFrostCone: false,
+    dashIcicleCount: 0,
+    dashSlashThrough: false,
+    dashSlashEmpowered: false,
+    dashTalisman: false,
+    dashTalismanEchoes: 0,
     aura: null,
     periodicStrike: null,
     periodicNova: null,
@@ -283,11 +288,8 @@ export function deriveStats(
     stats.supportPulses.push({ id, ...pulse });
   };
 
-  // ── Общие для всех героев пороги Ловкости и Живучести ──────────────────────
-  if (a >= 3) {
-    stats.dashCharges += 1;
-    stats.dashCooldownMult *= 0.75;
-  }
+  // ── Общие для всех героев пороги Живучести ─────────────────────────────────
+  // Пороги Ловкости у каждого героя свои (см. switch ниже)
   if (v >= 3) {
     stats.regen += 1.2;
   }
@@ -315,14 +317,12 @@ export function deriveStats(
         stats.damageMult *= 1.25;
         stats.splash = { radius: 62, frac: 0.35 };
       }
-      // Ловкость — огненный след
-      if (a >= 6) {
-        stats.dashBlast = { radius: 95, damageMult: 1.6, element: 'fire' };
-      }
+      // Ловкость — запасной рывок и круговой залп болтов (на 10 — 16 болтов и неуязвимость)
+      if (a >= 3) stats.dashCharges += 1;
+      if (a >= 6) stats.dashRingShots = 8;
       if (a >= 10) {
         stats.phantomDash = true;
-        stats.moveSpeed *= 1.15;
-        stats.dashBlast = { radius: 125, damageMult: 2.3, element: 'fire' };
+        stats.dashRingShots = 16;
       }
       // Живучесть — солнечная аура
       if (v >= 6) stats.aura = { radius: 95, dps: 16, element: 'fire', color: '#ff8a4c' };
@@ -373,14 +373,10 @@ export function deriveStats(
         stats.damageMult *= 1.25;
         stats.bombDoubleBlast = true;
       }
-      if (a >= 6) {
-        stats.dashBlast = { radius: 100, damageMult: 1.6, element: 'fire' };
-      }
-      if (a >= 10) {
-        stats.phantomDash = true;
-        stats.moveSpeed *= 1.15;
-        stats.dashBlast = { radius: 130, damageMult: 2.3, element: 'fire' };
-      }
+      // Ловкость — скорость, бомба на месте старта (на 10 — три бомбы треугольником)
+      if (a >= 3) stats.moveSpeed *= 1.15;
+      if (a >= 6) stats.dashBombCount = 1;
+      if (a >= 10) stats.dashBombCount = 3;
       if (v >= 6) stats.aura = { radius: 100, dps: 18, element: 'fire', color: '#ff9f43' };
       if (v >= 10) stats.phoenix = true;
       if (ar >= 3) {
@@ -431,16 +427,10 @@ export function deriveStats(
         stats.damageMult *= 1.25;
         stats.splash = { radius: 64, frac: 0.35 };
       }
-      if (a >= 6) {
-        stats.bladeStormEvery = 5;
-        stats.bladeStormCount = 6;
-        stats.bladeStormFrac = 0.5;
-      }
-      if (a >= 10) {
-        stats.phantomDash = true;
-        stats.moveSpeed *= 1.15;
-        stats.dashBlast = { radius: 120, damageMult: 2.1, element: 'frost', slowFactor: 0.6, slowDuration: 1.6 };
-      }
+      // Ловкость — перезарядка рывка, морозный конус, град льдинок вдоль траектории
+      if (a >= 3) stats.dashCooldownMult *= 0.8;
+      if (a >= 6) stats.dashFrostCone = true;
+      if (a >= 10) stats.dashIcicleCount = 5;
       if (v >= 6) stats.aura = { radius: 95, dps: 14, element: 'frost', color: '#8fe0ff', slowFactor: 0.8, slowDuration: 0.8 };
       if (v >= 10) stats.phoenix = true;
       if (ar >= 3) {
@@ -513,16 +503,10 @@ export function deriveStats(
         stats.damageMult *= 1.25;
         stats.slashWave = true;
       }
-      if (a >= 6) {
-        stats.bladeStormEvery = 5;
-        stats.bladeStormCount = 8;
-        stats.bladeStormFrac = 0.5;
-      }
-      if (a >= 10) {
-        stats.phantomDash = true;
-        stats.moveSpeed *= 1.15;
-        stats.dashBlast = { radius: 115, damageMult: 2.0, element: 'poison' };
-      }
+      // Ловкость — рывок сквозь врагов с уроном автоатаки, перед рывком — усиленный взмах
+      if (a >= 3) stats.dashCharges += 1;
+      if (a >= 6) stats.dashSlashThrough = true;
+      if (a >= 10) stats.dashSlashEmpowered = true;
       if (v >= 6) stats.aura = { radius: 95, dps: 16, element: 'poison', color: '#b9ef5a' };
       if (v >= 10) stats.phoenix = true;
       if (ar >= 3) {
@@ -589,14 +573,10 @@ export function deriveStats(
         stats.chainJumpsBonus += 2;
         stats.chainStunAll = 0.4;
       }
-      if (a >= 6) {
-        stats.dashBlast = { radius: 100, damageMult: 1.6, element: 'storm' };
-      }
-      if (a >= 10) {
-        stats.phantomDash = true;
-        stats.moveSpeed *= 1.15;
-        stats.dashBlast = { radius: 130, damageMult: 2.3, element: 'storm' };
-      }
+      // Ловкость — дальность рывка, талисман молнии, дополнительные разряды вокруг него
+      if (a >= 3) stats.dashDistanceMult *= 1.2;
+      if (a >= 6) stats.dashTalisman = true;
+      if (a >= 10) stats.dashTalismanEchoes = 9;
       if (v >= 6) stats.aura = { radius: 95, dps: 16, element: 'storm', color: '#ffe27a' };
       if (v >= 10) stats.phoenix = true;
       if (ar >= 3) {

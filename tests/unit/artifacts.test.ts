@@ -164,8 +164,8 @@ describe('artifact effects in derived stats', () => {
     const wind = deriveStats(hero, baseAttrs(), ['wind_feather']);
     expect(wind.moveSpeed).toBeCloseTo(base.moveSpeed * 1.1);
     expect(wind.dashCooldownMult).toBeCloseTo(0.8);
-    // Вместе с порогом Ловкости 3: 0.75 × 0.8
-    expect(deriveStats(hero, attrs(1, 3, 1, 1), ['wind_feather']).dashCooldownMult).toBeCloseTo(0.6);
+    // Вместе с порогом Ловкости 3 Вьюги (−20% перезарядки рывка): 0.8 × 0.8
+    expect(deriveStats(hero, attrs(1, 3, 1, 1), ['wind_feather']).dashCooldownMult).toBeCloseTo(0.64);
 
     const claw = deriveStats(hero, baseAttrs(), ['raven_claw']);
     expect(claw.critChance).toBeCloseTo(base.critChance + 0.08);
