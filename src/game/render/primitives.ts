@@ -298,7 +298,8 @@ export function strokeArc(
   width: number,
 ): void {
   ctx.beginPath();
-  ctx.arc(x, y, r, a0, a1);
+  // Если a1 < a0, рисуем короткую дугу против часовой стрелки, а не почти полную окружность
+  ctx.arc(x, y, r, a0, a1, a1 < a0);
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.lineCap = 'round';

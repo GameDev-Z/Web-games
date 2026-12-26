@@ -2495,6 +2495,44 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(res.results[4].dealt).toBeCloseTo(base * 2.5, 1);
   });
 
+  test('Клык: Двойной серп (Сила 6) рисует две дуги разного радиуса в одном направлении и бьёт обеими', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('klyk', 'story'));
+    await page.waitForTimeout(150);
+    const res = await page.evaluate(() => {
+      const g = window.__game;
+      g.mode = 'debug';
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.fx.clear();
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.debugApplyBuild({ power: 6, agility: 1, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      g.stats.critChance = 0;
+      const near = g.debugSpawnTarget(60, 0, 1000);
+      const far = g.debugSpawnTarget(110, 0, 1000);
+      const beforeNear = near.hp;
+      const beforeFar = far.hp;
+      (g as unknown as { performAttack: (t: unknown) => void }).performAttack(near);
+      return {
+        slashes: g.fx.slashes.map((s) => ({ range: s.range, angle: s.angle, arc: s.arc, dir: s.dir })),
+        nearDrop: beforeNear - near.hp,
+        farDrop: beforeFar - far.hp,
+        baseDamage: g.hero.attackDamage * g.stats.damageMult,
+        meleeRange: (g.hero.meleeRange ?? 86) * g.stats.areaMult * g.stats.meleeRangeMult,
+      };
+    });
+    expect(res.slashes).toHaveLength(2);
+    expect(res.slashes[0].dir).toBe(1);
+    expect(res.slashes[1].dir).toBe(1);
+    expect(res.slashes[0].angle).toBeCloseTo(res.slashes[1].angle, 5);
+    expect(res.slashes[0].arc).toBeLessThanOrEqual(Math.PI);
+    expect(res.slashes[0].range).toBeCloseTo(res.meleeRange, 2);
+    expect(res.slashes[1].range).toBeCloseTo(res.meleeRange * 0.78, 2);
+    expect(res.nearDrop).toBeCloseTo(res.baseDamage * 2, 1);
+    expect(res.farDrop).toBeCloseTo(res.baseDamage, 1);
+  });
+
   test('Debug Mode скрыт и недоступен в production-сборке', async ({ page }) => {
     // Кнопки режима нет в главном меню
     await expect(page.locator('[data-action="select-mode"][data-mode="debug"]')).toHaveCount(0);
