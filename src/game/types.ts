@@ -426,6 +426,8 @@ export interface PlayerState {
   invuln: number;
   hitFlash: number;
   attackCounter: number;
+  /** Всего выстрелов-болтов сделано (пассивка Искры: +1% крит. урона за каждые 50) */
+  shotsFired: number;
   starfallTimer: number;
   eclipseTimer: number;
   auraTimer: number;
@@ -555,6 +557,20 @@ export interface Enemy {
   poisonTick: number;
   /** Шок (гроза): +12% получаемого урона */
   shockUntil: number;
+}
+
+/** Красная линия, оставленная рывком Клыка (Ловкость 6) до разрыва через 0,3 с. */
+export interface KlykDashLine {
+  id: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** Радиус коллизии (равен радиусу автоатаки Клыка) */
+  radius: number;
+  phase: 'dash' | 'fuse';
+  /** Оставшееся время до разрыва после окончания рывка */
+  timer: number;
 }
 
 /** Ледяная копия Вьюги, оставленная на месте рывка. */
@@ -721,6 +737,18 @@ export interface RingFx {
   color: string;
   width: number;
   fill: boolean;
+}
+
+/** Расходящаяся от героя волна в форме конуса (не шире полуокружности). */
+export interface ConeWaveFx {
+  x: number;
+  y: number;
+  angle: number;
+  arc: number;
+  endRadius: number;
+  life: number;
+  maxLife: number;
+  color: string;
 }
 
 export interface LightningFx {

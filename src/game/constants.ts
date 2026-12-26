@@ -13,6 +13,13 @@ export const ARENA_CY = ARENA_H / 2;
 export const FIXED_DT = 1 / 60;
 export const MAX_FRAME_DT = 0.1;
 
+/** Верхний предел угла конусных способностей — полуокружность (180°) */
+export const MAX_CONE_ARC = Math.PI;
+export function clampConeArc(arc: number): number {
+  if (!Number.isFinite(arc)) return 0;
+  return Math.max(0, Math.min(MAX_CONE_ARC, arc));
+}
+
 export const ATTR_MIN = 1;
 export const ATTR_MAX = 10;
 export const LEVEL_CAP = 70;

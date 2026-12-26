@@ -1144,6 +1144,8 @@ export class App {
       gameState: g.state,
       level: g.player?.level,
       attrs: g.player?.attrs,
+      shotsFired: g.player?.shotsFired,
+      critMult: g.player ? g.currentCritMult() : undefined,
       abilities: g.player ? getUnlockedAbilityIds(g.hero.id, g.player.attrs) : [],
       wave: g.waveStatus,
       time: g.time,

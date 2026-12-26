@@ -17,6 +17,7 @@ import {
   STORY_BOSS_TIME,
   STORY_WAVE_COUNT,
   WAVE_DURATION,
+  clampConeArc,
 } from './constants';
 import { Camera } from './camera';
 import { getHero } from './heroes';
@@ -56,6 +57,7 @@ import type {
   HeroDef,
   HeroId,
   IceClone,
+  KlykDashLine,
   LevelUpPayload,
   MiniBossKind,
   ModeId,
@@ -101,11 +103,16 @@ const INFUSION_DAMAGE_FRACTION = 0.3;
 
 // Параметры рывка и способностей Ловкости
 const DASH_DURATION = 0.17;
-const DASH_SPEED_MULT = 3.5;
+/** Базовая дистанция рывка увеличена в 1,5 раза относительно прежних 3.5 */
+const DASH_SPEED_MULT = 3.5 * 1.5;
 const ISKRA_RING_SHOT_INTERVAL = 0.05;
+const ISKRA_CRIT_SHOTS_STEP = 50;
+const ISKRA_CRIT_DAMAGE_BONUS = 0.01;
 const BUM_DASH_TRIANGLE_RADIUS = 95;
+const BUM_DASH_BOMB_DURATION = 2.0;
+const BUM_DASH_BOMB_RADIUS_MULT = 1.5;
 const VYUGA_CONE_RADIUS_MULT = 1.5;
-const VYUGA_CONE_ARC = Math.PI / 2;
+const VYUGA_CONE_ARC = clampConeArc(Math.PI / 2);
 const VYUGA_CONE_DAMAGE_MULT = 1.6;
 const VYUGA_ICICLE_FIRST_DELAY = 0.1;
 const VYUGA_ICICLE_STEP = 0.1;
@@ -113,6 +120,7 @@ const VYUGA_ICICLE_RADIUS = 70;
 const VYUGA_ICICLE_DAMAGE_MULT = 0.8;
 const KLYK_DASH_SLASH_DAMAGE_MULT = 1.5;
 const KLYK_DASH_SLASH_RANGE_MULT = 2;
+const KLYK_DASH_LINE_FUSE = 0.3;
 const MOLFAR_TALISMAN_DELAY = 1;
 const MOLFAR_TALISMAN_RADIUS = 100;
 const MOLFAR_TALISMAN_DAMAGE_MULT = 1.6;
@@ -120,6 +128,8 @@ const MOLFAR_ECHO_INTERVAL = 0.05;
 const MOLFAR_ECHO_DAMAGE_FRAC = 0.33;
 const MOLFAR_ECHO_SPREAD = 85;
 const MOLFAR_ECHO_RADIUS = 60;
+const MOLFAR_DISTANCE_DAMAGE_BONUS = 1.5;
+const MOLFAR_DISTANCE_DAMAGE_RANGE = 1000;
 
 interface RingShotQueue {
   timer: number;
@@ -283,8 +293,8 @@ export class Game {
   private dustTimer = 0;
   /** Очередь последовательных выстрелов кругового залпа Искры после рывка */
   private ringShotQueues: RingShotQueue[] = [];
-  /** Враги, уже получившие урон автоатаки за текущий рывок Клыка */
-  private dashHitIds = new Set<number>();
+  /** Красные линии рывка Клыка (Ловкость 6), разрывающиеся после задержки */
+  klykDashLines: KlykDashLine[] = [];
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -448,7 +458,7 @@ export class Game {
     this.blasts = [];
     this.bonePiles = [];
     this.ringShotQueues = [];
-    this.dashHitIds.clear();
+    this.klykDashLines = [];
     this.boneHintShown = false;
     this.toxicDepth = 0;
     this.nextId = 1;
@@ -487,6 +497,7 @@ export class Game {
       invuln: 1.6,
       hitFlash: 0,
       attackCounter: 0,
+      shotsFired: 0,
       starfallTimer: 2.2,
       eclipseTimer: 4.5,
       auraTimer: 0.3,
@@ -714,6 +725,7 @@ export class Game {
     this.updateDirector(dt);
     this.updatePlayer(dt);
     this.updateDashEffects(dt);
+    this.updateKlykDashLines(dt);
     this.updateAbilities(dt);
     this.updateSupport(dt);
     this.updateEnemies(dt);
@@ -786,14 +798,8 @@ export class Game {
       const dashStep = Math.min(dt, p.dashTime);
       p.dashTime = Math.max(0, p.dashTime - dt);
       const dashSpeed = this.currentDashSpeed();
-      const fromX = p.x;
-      const fromY = p.y;
       p.x = clamp(p.x + p.dashDirX * dashSpeed * dashStep, PLAY_MIN_X, PLAY_MAX_X);
       p.y = clamp(p.y + p.dashDirY * dashSpeed * dashStep, PLAY_MIN_Y, PLAY_MAX_Y);
-      // Клык (Ловкость 6): урон автоатаки всем врагам, через которых прошёл рывок
-      if (stats.dashSlashThrough) {
-        this.damageEnemiesCrossedByDash(fromX, fromY, p.x, p.y);
-      }
       p.invuln = Math.max(p.invuln, 0.12);
       if (this.rng.chance(0.6)) {
         this.fx.burst(p.x, p.y + 18, 1, {
@@ -912,7 +918,6 @@ export class Game {
     p.dashDirY = dy;
     p.dashTime = DASH_DURATION;
     p.dashCharges--;
-    this.dashHitIds.clear();
     if (p.dashRecharge <= 0) {
       p.dashRecharge = this.dashCooldownBase * stats.dashCooldownMult;
     }
@@ -959,10 +964,11 @@ export class Game {
           this.spawnBumBomb(
             startX + Math.cos(angle) * BUM_DASH_TRIANGLE_RADIUS,
             startY + Math.sin(angle) * BUM_DASH_TRIANGLE_RADIUS,
+            { dash: true },
           );
         }
       } else {
-        this.spawnBumBomb(startX, startY);
+        this.spawnBumBomb(startX, startY, { dash: true });
       }
       this.sfx('shoot_bomb');
       this.fx.ring(startX, startY, 44, 0.25, '#ffb347', 4);
@@ -977,9 +983,21 @@ export class Game {
       this.scheduleVyugaIcicles(startX, startY, dx, dy);
     }
 
-    // Клык: взмах перед рывком (на 10) и урон автоатаки сквозь врагов (с 6)
+    // Клык: взмах перед рывком (на 10) и красная линия, разрывающаяся после рывка (с 6)
     if (hero.id === 'klyk' && stats.dashSlashEmpowered) {
       this.performKlykDashSlash(dirAngle);
+    }
+    if (hero.id === 'klyk' && stats.dashSlashThrough) {
+      this.klykDashLines.push({
+        id: this.nextId++,
+        x1: startX,
+        y1: startY,
+        x2: startX,
+        y2: startY,
+        radius: this.klykMeleeRange(),
+        phase: 'dash',
+        timer: 0,
+      });
     }
 
     // Мольфар: талисман на месте старта; через 1 с в него бьёт молния
@@ -1007,11 +1025,20 @@ export class Game {
     }
   }
 
+  /** Множитель критического урона с учётом пассивки Искры (+1% за каждые 50 выстрелов). */
+  currentCritMult(): number {
+    const base = this.stats.critMult;
+    if (this.hero.id !== 'iskra' || !this.player) return base;
+    return base + Math.floor(this.player.shotsFired / ISKRA_CRIT_SHOTS_STEP) * ISKRA_CRIT_DAMAGE_BONUS;
+  }
+
   private spawnIskraBolt(angle: number, baseDamage: number): void {
     const p = this.player;
     const hero = this.hero;
     const stats = this.stats;
     const crit = this.rng.chance(stats.critChance);
+    const critMult = this.currentCritMult();
+    this.player.shotsFired++;
     this.spawnPlayerProjectile({
       kind: 'bolt',
       x: p.x + Math.cos(angle) * 24,
@@ -1019,7 +1046,7 @@ export class Game {
       vx: Math.cos(angle) * (hero.projectileSpeed ?? 640),
       vy: Math.sin(angle) * (hero.projectileSpeed ?? 640),
       radius: 8,
-      damage: baseDamage * (crit ? stats.critMult : 1),
+      damage: baseDamage * (crit ? critMult : 1),
       crit,
       pierce: stats.pierce,
       knockback: 95 * stats.knockbackMult,
@@ -1064,13 +1091,15 @@ export class Game {
     this.ringShotQueues = this.ringShotQueues.filter((q) => q.fired < q.total);
   }
 
-  private spawnBumBomb(targetX: number, targetY: number): Projectile {
+  private spawnBumBomb(targetX: number, targetY: number, opts: { dash?: boolean } = {}): Projectile {
     const p = this.player;
     const hero = this.hero;
     const stats = this.stats;
     const baseDamage = hero.attackDamage * stats.damageMult;
-    const blastRadius = (hero.bombRadius ?? 82) * stats.areaMult * stats.bombRadiusMult * (hero.id === 'bum' ? 1.15 : 1);
-    const dur = hero.bombFlightTime ?? 0.46;
+    const baseBlastRadius = (hero.bombRadius ?? 82) * stats.areaMult * stats.bombRadiusMult * (hero.id === 'bum' ? 1.15 : 1);
+    // Бомбы, оставленные рывком Бума: взрыв через 2 с и радиус ×1,5
+    const blastRadius = baseBlastRadius * (opts.dash ? BUM_DASH_BOMB_RADIUS_MULT : 1);
+    const dur = opts.dash ? BUM_DASH_BOMB_DURATION : (hero.bombFlightTime ?? 0.46);
     const pr: Projectile = {
       id: this.nextId++,
       team: 'player',
@@ -1096,7 +1125,7 @@ export class Game {
       // Базовый урон бомб Бума — физический; стихии подключаются только частями оружия
       element: 'physical',
       infusions: [...stats.weaponInfusions],
-      lob: { sx: p.x, sy: p.y - 6, tx: targetX, ty: targetY, t: 0, dur, arc: 110 },
+      lob: { sx: p.x, sy: p.y - 6, tx: targetX, ty: targetY, t: 0, dur, arc: opts.dash ? 240 : 110 },
     };
     this.projectiles.push(pr);
     return pr;
@@ -1105,12 +1134,13 @@ export class Game {
   private performVyugaFrostCone(x: number, y: number, angle: number, radius: number): void {
     const hero = this.hero;
     const stats = this.stats;
+    const coneArc = clampConeArc(VYUGA_CONE_ARC);
     const damage = hero.attackDamage * stats.damageMult * VYUGA_CONE_DAMAGE_MULT * stats.abilityMult;
     const slowFactor = clamp(0.7 - stats.slowPower, 0.35, 0.9);
     const slowDuration = 1.3;
-    this.fx.slash(x, y - 6, angle, radius, VYUGA_CONE_ARC, '#8fe0ff', -1, 0.34);
-    this.fx.ring(x, y, radius * 0.55, 0.3, '#c9f5ff', 4, false, radius * 0.15);
-    this.fx.burst(x + Math.cos(angle) * radius * 0.55, y + Math.sin(angle) * radius * 0.55, 14, {
+    // Волна, расходящаяся от героя (вместо росчерка-сектора)
+    this.fx.coneWave(x, y, angle, coneArc, radius, 0.42, '#8fe0ff');
+    this.fx.burst(x + Math.cos(angle) * radius * 0.35, y + Math.sin(angle) * radius * 0.35, 14, {
       colors: ['#c9f5ff', '#8fdcff', '#ffffff'],
       speedMin: 50,
       speedMax: 200,
@@ -1120,7 +1150,7 @@ export class Game {
       lifeMax: 0.45,
       shape: 'star',
       angle,
-      spread: VYUGA_CONE_ARC,
+      spread: coneArc,
     });
     this.sfx('shoot_shard');
     this.addShake(3, 0.15);
@@ -1129,7 +1159,7 @@ export class Game {
       const d = Math.hypot(enemy.x - x, enemy.y - y);
       if (d > radius + enemy.radius) continue;
       const a = Math.atan2(enemy.y - y, enemy.x - x);
-      if (Math.abs(angleDiff(angle, a)) > VYUGA_CONE_ARC / 2 && d > enemy.radius) continue;
+      if (Math.abs(angleDiff(angle, a)) > coneArc / 2 && d > enemy.radius) continue;
       this.damageEnemy(enemy, damage, x, y, {
         source: 'ability',
         element: 'frost',
@@ -1172,13 +1202,21 @@ export class Game {
     }
   }
 
+  /** Радиус автоатаки Клыка (он же радиус коллизии красной линии рывка). */
+  private klykMeleeRange(): number {
+    const hero = this.hero;
+    const stats = this.stats;
+    return (hero.meleeRange ?? 86) * stats.areaMult * stats.meleeRangeMult;
+  }
+
   private performKlykDashSlash(angle: number): void {
     const p = this.player;
     const hero = this.hero;
     const stats = this.stats;
     const baseDamage = hero.attackDamage * stats.damageMult;
-    const range = (hero.meleeRange ?? 86) * stats.areaMult * stats.meleeRangeMult * KLYK_DASH_SLASH_RANGE_MULT;
-    const arc = Math.min(Math.PI * 1.55, (hero.meleeArc ?? 2.0) * stats.meleeArcMult);
+    const range = this.klykMeleeRange() * KLYK_DASH_SLASH_RANGE_MULT;
+    const arc = clampConeArc((hero.meleeArc ?? 2.0) * stats.meleeArcMult);
+    const critMult = this.currentCritMult();
     this.fx.slash(p.x, p.y - 6, angle, range, arc, hero.colors.secondary, 1, 0.28);
     this.fx.ring(p.x, p.y, range * 0.72, 0.24, '#ff8fa3', 4, false, range * 0.35);
     this.sfx('shoot_slash');
@@ -1190,7 +1228,7 @@ export class Game {
       const a = Math.atan2(enemy.y - p.y, enemy.x - p.x);
       if (Math.abs(angleDiff(angle, a)) > arc / 2 && d > enemy.radius) continue;
       const crit = this.rng.chance(stats.critChance);
-      this.damageEnemy(enemy, baseDamage * KLYK_DASH_SLASH_DAMAGE_MULT * (crit ? stats.critMult : 1), p.x, p.y, {
+      this.damageEnemy(enemy, baseDamage * KLYK_DASH_SLASH_DAMAGE_MULT * (crit ? critMult : 1), p.x, p.y, {
         source: 'weapon',
         element: hero.element,
         infusions: stats.weaponInfusions,
@@ -1202,37 +1240,76 @@ export class Game {
     }
   }
 
-  private damageEnemiesCrossedByDash(x1: number, y1: number, x2: number, y2: number): void {
+  /** Ведёт красную линию рывка Клыка и через 0,3 с после окончания рывка разрывает её. */
+  private updateKlykDashLines(dt: number): void {
+    if (this.klykDashLines.length === 0) return;
     const p = this.player;
+    const survivors: KlykDashLine[] = [];
+    for (const line of this.klykDashLines) {
+      if (line.phase === 'dash') {
+        line.x2 = p.x;
+        line.y2 = p.y;
+        if (p.dashTime > 0) {
+          survivors.push(line);
+          continue;
+        }
+        line.phase = 'fuse';
+        line.timer = KLYK_DASH_LINE_FUSE;
+        survivors.push(line);
+        continue;
+      }
+      line.timer -= dt;
+      if (line.timer <= 0) {
+        this.ruptureKlykDashLine(line);
+      } else {
+        survivors.push(line);
+      }
+    }
+    this.klykDashLines = survivors;
+  }
+
+  private ruptureKlykDashLine(line: KlykDashLine): void {
     const hero = this.hero;
     const stats = this.stats;
     const baseDamage = hero.attackDamage * stats.damageMult;
+    const critMult = this.currentCritMult();
+    const length = Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
+    const segments = Math.max(2, Math.ceil(length / 70));
+    for (let i = 0; i <= segments; i++) {
+      const tt = i / segments;
+      const x = lerp(line.x1, line.x2, tt);
+      const y = lerp(line.y1, line.y2, tt);
+      this.fx.ring(x, y, line.radius * 0.55, 0.3, '#ff3b5c', 4, false, 12);
+      this.fx.burst(x, y, 6, {
+        colors: ['#ff3b5c', '#ff8fa3', '#ffffff'],
+        speedMin: 40,
+        speedMax: 180,
+        sizeMin: 3,
+        sizeMax: 6,
+        lifeMin: 0.2,
+        lifeMax: 0.45,
+        shape: 'spark',
+      });
+    }
+    this.sfx('shoot_slash');
+    this.addShake(3.2, 0.15);
+    const originX = (line.x1 + line.x2) / 2;
+    const originY = (line.y1 + line.y2) / 2;
     for (const enemy of [...this.enemies]) {
-      if (enemy.hp <= 0 || enemy.intangible || this.dashHitIds.has(enemy.id)) continue;
-      if (distanceToSegment(enemy.x, enemy.y, x1, y1, x2, y2) > enemy.radius + p.radius * 0.6) continue;
-      this.dashHitIds.add(enemy.id);
+      if (enemy.hp <= 0 || enemy.intangible) continue;
+      if (distanceToSegment(enemy.x, enemy.y, line.x1, line.y1, line.x2, line.y2) > line.radius + enemy.radius) continue;
       const crit = this.rng.chance(stats.critChance);
-      const dealt = this.damageEnemy(enemy, baseDamage * (crit ? stats.critMult : 1), x1, y1, {
+      this.damageEnemy(enemy, baseDamage * (crit ? critMult : 1), originX, originY, {
         source: 'weapon',
         element: hero.element,
         infusions: stats.weaponInfusions,
         crit,
-        knockback: 70 * stats.knockbackMult,
+        knockback: 90 * stats.knockbackMult,
         allowSplash: stats.splash !== null,
         splashOnHit: stats.splash !== null,
+        color: '#ff3b5c',
+        size: 20,
       });
-      if (dealt > 0) {
-        this.fx.burst(enemy.x, enemy.y - 4, 5, {
-          colors: ['#ff8fa3', '#ffffff'],
-          speedMin: 40,
-          speedMax: 140,
-          sizeMin: 3,
-          sizeMax: 5,
-          lifeMin: 0.15,
-          lifeMax: 0.3,
-          shape: 'spark',
-        });
-      }
     }
   }
 
@@ -1347,6 +1424,7 @@ export class Game {
     const hero = this.hero;
     const stats = this.stats;
     const baseDamage = hero.attackDamage * stats.damageMult;
+    const critMult = this.currentCritMult();
     const weaponInfusions = stats.weaponInfusions;
     const targetAngle = target ? Math.atan2(target.y - p.y, target.x - p.x) : p.aim;
     p.aim = targetAngle;
@@ -1389,7 +1467,7 @@ export class Game {
             vx: Math.cos(angle) * (hero.projectileSpeed ?? 580),
             vy: Math.sin(angle) * (hero.projectileSpeed ?? 580),
             radius: 7,
-            damage: baseDamage * (crit ? stats.critMult : 1),
+            damage: baseDamage * (crit ? critMult : 1),
             crit,
             pierce: stats.pierce,
             knockback: 40 * stats.knockbackMult,
@@ -1440,14 +1518,14 @@ export class Game {
       }
       case 'slash': {
         const arcs = 1 + stats.extraProjectiles;
-        const range = (hero.meleeRange ?? 86) * stats.areaMult * stats.meleeRangeMult;
-        const arc = Math.min(Math.PI * 1.55, (hero.meleeArc ?? 2.0) * stats.meleeArcMult);
+        const range = this.klykMeleeRange();
+        const arc = clampConeArc((hero.meleeArc ?? 2.0) * stats.meleeArcMult);
         let totalDealt = 0;
         for (let i = 0; i < arcs; i++) {
           const offset = (i - (arcs - 1) / 2) * 0.44;
           const angle = targetAngle + offset;
           const crit = this.rng.chance(stats.critChance);
-          const hitDamage = baseDamage * (crit ? stats.critMult : 1);
+          const hitDamage = baseDamage * (crit ? critMult : 1);
           this.fx.slash(p.x, p.y - 6, angle, range, arc, hero.colors.secondary, i % 2 === 0 ? 1 : -1, 0.24);
           for (const enemy of this.enemies) {
             if (enemy.hp <= 0) continue;
@@ -1505,7 +1583,7 @@ export class Game {
           this.fx.lightning(fxX, fxY, current.x, current.y - 6, '#8fe9ff', 2.5, 0.16);
           const crit = this.rng.chance(stats.critChance);
           const stun = stats.chainStunAll > 0 ? stats.chainStunAll : this.rng.chance(0.25) ? 0.5 : 0;
-          this.damageEnemy(current, dmg * (crit ? stats.critMult : 1), fxX, fxY, {
+          this.damageEnemy(current, dmg * (crit ? critMult : 1), fxX, fxY, {
             source: 'weapon',
             element: hero.element,
             infusions: weaponInfusions,
@@ -2179,6 +2257,11 @@ export class Game {
         amount += part;
       }
       if (amount <= 0) return 0;
+      // Пассивка Мольфара: урон линейно растёт с расстоянием до цели (до +150% на 1000)
+      if (this.hero.id === 'molfar') {
+        const dist = Math.hypot(enemy.x - this.player.x, enemy.y - this.player.y);
+        amount *= 1 + MOLFAR_DISTANCE_DAMAGE_BONUS * Math.min(1, dist / MOLFAR_DISTANCE_DAMAGE_RANGE);
+      }
       if (this.time < enemy.shockUntil) amount *= 1.12;
       // Пассивка Вьюги: замедленные враги получают +18% урона
       if (opts.source === 'weapon' && this.hero.id === 'vyuga' && this.time < enemy.slowUntil) {
@@ -3731,6 +3814,7 @@ export class Game {
       this.blasts = [];
       this.hazards = [];
       this.ringShotQueues = [];
+      this.klykDashLines = [];
       this.emit('banner', { title: 'СУМРАК ПАЛ!', subtitle: 'Рассвет возвращается на поляну...', tone: 'good', duration: 1800 });
     } else if (this.mode === 'endless') {
       // В бесконечном режиме следующий босс придёт не раньше чем через 35 секунд
@@ -3743,12 +3827,14 @@ export class Game {
       this.blasts = [];
       this.hazards = [];
       this.ringShotQueues = [];
+      this.klykDashLines = [];
     } else {
       // Debug Mode: босс просто умирает, забег продолжается, таймеры не запускаются
       this.projectiles = this.projectiles.filter((pr) => pr.team === 'player');
       this.blasts = [];
       this.hazards = [];
       this.ringShotQueues = [];
+      this.klykDashLines = [];
     }
   }
 
@@ -4561,6 +4647,9 @@ export class Game {
       ctx.restore();
     }
 
+    // Красные линии рывка Клыка (Ловкость 6)
+    this.drawKlykDashLines(ctx, t);
+
     // Сортировка по y
     type Drawable = { y: number; draw: () => void };
     const drawables: Drawable[] = [];
@@ -4803,6 +4892,52 @@ export class Game {
   private isVisible(x: number, y: number, pad = 80): boolean {
     const b = this.camera.getViewBounds(pad);
     return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
+  }
+
+  private drawKlykDashLines(ctx: Ctx, t: number): void {
+    if (this.klykDashLines.length === 0) return;
+    for (const line of this.klykDashLines) {
+      const fuseProgress = line.phase === 'fuse' ? 1 - clamp(line.timer / KLYK_DASH_LINE_FUSE, 0, 1) : 1;
+      const flicker = line.phase === 'fuse' ? 0.65 + 0.35 * Math.sin(t * 42 + line.id * 1.7) : 1;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.shadowColor = '#ff3b5c';
+      ctx.shadowBlur = 14;
+      // Тёмная подложка-разрез
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = '#5e1020';
+      ctx.lineWidth = 15;
+      ctx.beginPath();
+      ctx.moveTo(line.x1, line.y1);
+      ctx.lineTo(line.x2, line.y2);
+      ctx.stroke();
+      // Алая линия
+      ctx.globalAlpha = (0.72 + 0.25 * fuseProgress) * flicker;
+      ctx.strokeStyle = '#ff3b5c';
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.moveTo(line.x1, line.y1);
+      ctx.lineTo(line.x2, line.y2);
+      ctx.stroke();
+      // Светлая сердцевина
+      ctx.globalAlpha = 0.9 * flicker;
+      ctx.strokeStyle = '#ffd6e0';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(line.x1, line.y1);
+      ctx.lineTo(line.x2, line.y2);
+      ctx.stroke();
+      // Всполохи на концах линии
+      for (const [px, py] of [
+        [line.x1, line.y1],
+        [line.x2, line.y2],
+      ]) {
+        ctx.globalAlpha = 0.75 * flicker;
+        fillCircle(ctx, px, py, 6 + 2 * flicker, '#ff3b5c');
+        fillCircle(ctx, px, py, 2.6, '#fff4d6');
+      }
+      ctx.restore();
+    }
   }
 
   private drawPickup(ctx: Ctx, pk: Pickup, t: number): void {
@@ -6027,7 +6162,7 @@ export class Game {
     this.bonePiles = [];
     this.pickups = [];
     this.ringShotQueues = [];
-    this.dashHitIds.clear();
+    this.klykDashLines = [];
   }
 
   // ── Отладочные хуки для тестов и балансировки ──────────────────────────────

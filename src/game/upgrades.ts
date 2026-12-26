@@ -574,7 +574,7 @@ export function deriveStats(
         stats.chainStunAll = 0.4;
       }
       // Ловкость — дальность рывка, талисман молнии, дополнительные разряды вокруг него
-      if (a >= 3) stats.dashDistanceMult *= 1.2;
+      if (a >= 3) stats.dashDistanceMult *= 2.0;
       if (a >= 6) stats.dashTalisman = true;
       if (a >= 10) stats.dashTalismanEchoes = 9;
       if (v >= 6) stats.aura = { radius: 95, dps: 16, element: 'storm', color: '#ffe27a' };

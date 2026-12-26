@@ -1,6 +1,6 @@
-import { COLORS } from '../constants';
+import { COLORS, clampConeArc } from '../constants';
 import { RNG } from '../rng';
-import type { FloatingText, LightningFx, Particle, RingFx, SlashFx, Vec } from '../types';
+import type { ConeWaveFx, FloatingText, LightningFx, Particle, RingFx, SlashFx, Vec } from '../types';
 import { Ctx, fillCircle, fillEllipse, outlinedText, starPath, strokeArc } from './primitives';
 
 export interface BurstOptions {
@@ -28,6 +28,7 @@ export class FxSystem {
   particles: Particle[] = [];
   floaters: FloatingText[] = [];
   rings: RingFx[] = [];
+  waves: ConeWaveFx[] = [];
   lightnings: LightningFx[] = [];
   slashes: SlashFx[] = [];
 
@@ -88,7 +89,12 @@ export class FxSystem {
   }
 
   slash(x: number, y: number, angle: number, range: number, arc: number, color: string, dir: 1 | -1 = 1, life = 0.22): void {
-    this.slashes.push({ x, y, angle, range, arc, life, maxLife: life, color, dir });
+    this.slashes.push({ x, y, angle, range, arc: clampConeArc(arc), life, maxLife: life, color, dir });
+  }
+
+  /** Расходящаяся от героя волна-конус (угол ограничен полуокружностью). */
+  coneWave(x: number, y: number, angle: number, arc: number, endRadius: number, life: number, color: string): void {
+    this.waves.push({ x, y, angle, arc: clampConeArc(arc), endRadius, life, maxLife: life, color });
   }
 
   floater(x: number, y: number, text: string, color = '#ffffff', size = 21, crit = false): void {
@@ -134,6 +140,9 @@ export class FxSystem {
     for (const r of this.rings) r.life -= dt;
     this.rings = this.rings.filter((r) => r.life > 0);
 
+    for (const w of this.waves) w.life -= dt;
+    this.waves = this.waves.filter((w) => w.life > 0);
+
     for (const l of this.lightnings) l.life -= dt;
     this.lightnings = this.lightnings.filter((l) => l.life > 0);
 
@@ -144,6 +153,7 @@ export class FxSystem {
   drawBehind(ctx: Ctx): void {
     for (const p of this.particles) if (p.behind) this.drawParticle(ctx, p);
     for (const r of this.rings) this.drawRing(ctx, r);
+    for (const w of this.waves) this.drawConeWave(ctx, w);
   }
 
   drawFront(ctx: Ctx): void {
@@ -198,6 +208,37 @@ export class FxSystem {
     ctx.strokeStyle = r.color;
     ctx.lineWidth = r.width * (1 - t * 0.6);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawConeWave(ctx: Ctx, w: ConeWaveFx): void {
+    const t = Math.max(0, Math.min(1, 1 - Math.max(0, w.life / w.maxLife)));
+    const eased = 1 - Math.pow(1 - t, 2.2);
+    const radius = 16 + (w.endRadius - 16) * eased;
+    const fade = 1 - t;
+    const half = w.arc / 2;
+    ctx.save();
+    ctx.translate(w.x, w.y);
+    // Лёгкая заливка сектора — волна «расходится» от героя
+    ctx.globalAlpha = 0.2 * fade;
+    ctx.fillStyle = w.color;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, radius, w.angle - half, w.angle + half);
+    ctx.closePath();
+    ctx.fill();
+    // Передний фронт волны и затухающие дуги позади него
+    const fronts: Array<{ r: number; alpha: number; width: number; color: string }> = [
+      { r: radius, alpha: 0.85, width: Math.max(5, 16 * (1 - t * 0.4)), color: w.color },
+      { r: radius * 0.94, alpha: 0.55, width: Math.max(2, 5 * (1 - t * 0.3)), color: '#ffffff' },
+      { r: radius * 0.74, alpha: 0.28, width: Math.max(2, 8 * (1 - t * 0.4)), color: w.color },
+      { r: radius * 0.52, alpha: 0.16, width: Math.max(2, 6 * (1 - t * 0.4)), color: w.color },
+    ];
+    for (const f of fronts) {
+      if (f.r <= 18) continue;
+      ctx.globalAlpha = f.alpha * fade;
+      strokeArc(ctx, 0, 0, f.r, w.angle - half, w.angle + half, f.color, f.width);
+    }
     ctx.restore();
   }
 
@@ -267,6 +308,7 @@ export class FxSystem {
     this.particles.length = 0;
     this.floaters.length = 0;
     this.rings.length = 0;
+    this.waves.length = 0;
     this.lightnings.length = 0;
     this.slashes.length = 0;
   }
