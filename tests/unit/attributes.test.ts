@@ -29,7 +29,16 @@ import {
   heroAbilityCount,
 } from '../../src/game/heroAbilities';
 import { HEROES, HERO_LIST } from '../../src/game/heroes';
-import { ATTR_IDS, ATTR_MAX, CORE_ATTR_IDS, HERO_IDS, MAX_ATTR_POINTS, LEVEL_CAP } from '../../src/game/constants';
+import {
+  ATTR_IDS,
+  ATTR_MAX,
+  CORE_ATTR_IDS,
+  HERO_IDS,
+  LEVEL_CAP,
+  MAX_ATTR_POINTS,
+  MAX_CONE_ARC,
+  clampConeArc,
+} from '../../src/game/constants';
 import { RNG } from '../../src/game/rng';
 import type { AttrId } from '../../src/game/types';
 
@@ -90,6 +99,18 @@ describe('heroes roster', () => {
     expect(HEROES.vyuga.startAttrs.element).toBe(2);
     expect(HEROES.vyuga.baseHp).toBe(20);
     expect(HEROES.vyuga.passiveDesc).toContain('Особенность выживания: Стылая кровь');
+    expect(HEROES.molfar.attackDamage).toBe(8);
+    expect(HEROES.molfar.passiveDesc).toContain('расстоянием');
+    expect(HEROES.molfar.passiveDesc).toContain('+150%');
+    expect(HEROES.iskra.passiveDesc).toContain('каждые 50');
+    expect(HEROES.iskra.passiveDesc).toContain('1%');
+    // Конусные способности не шире полуокружности (180°)
+    expect(MAX_CONE_ARC).toBe(Math.PI);
+    expect(clampConeArc(Math.PI * 1.55)).toBe(Math.PI);
+    expect(clampConeArc(Math.PI * 3)).toBe(Math.PI);
+    expect(clampConeArc(Math.PI / 2)).toBeCloseTo(Math.PI / 2);
+    expect(clampConeArc(-1)).toBe(0);
+    expect(clampConeArc(Number.NaN)).toBe(0);
   });
 });
 
@@ -331,7 +352,7 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     const molfar3 = deriveStats(HEROES.molfar, attrs(1, 3, 1, 1));
     expect(molfar3.dashCharges).toBe(1);
     expect(molfar3.dashCooldownMult).toBeCloseTo(1);
-    expect(molfar3.dashDistanceMult).toBeCloseTo(1.2);
+    expect(molfar3.dashDistanceMult).toBeCloseTo(2.0);
   });
 
   it('applies common vitality thresholds for every hero', () => {
@@ -455,7 +476,7 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     expect(getHeroAbilityAt('vyuga', 'agility', 10)?.description).toContain('5 льдинок');
     expect(getHeroAbilityAt('klyk', 'agility', 6)?.description).toContain('через которых проходит');
     expect(getHeroAbilityAt('klyk', 'agility', 10)?.description).toContain('150%');
-    expect(getHeroAbilityAt('molfar', 'agility', 3)?.description).toContain('+20%');
+    expect(getHeroAbilityAt('molfar', 'agility', 3)?.description).toContain('+100%');
     expect(getHeroAbilityAt('molfar', 'agility', 6)?.description).toContain('талисман');
     expect(getHeroAbilityAt('molfar', 'agility', 10)?.description).toContain('9 молний');
   });

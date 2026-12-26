@@ -1782,7 +1782,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(vyugaAfter.slowed).toBe(true);
   });
 
-  test('Ловкость Искры: +1 заряд без ускорения перезарядки, 8 болтов по кругу на 6 и 16 с неуязвимостью на 10', async ({ page }) => {
+  test('Ловкость Искры: +1 заряд, 8/16 болтов по кругу, неуязвимость и пассивка +1% крит. урона за 50 выстрелов', async ({ page }) => {
     await page.evaluate(() => window.__app.startRun('iskra', 'story'));
     await page.waitForTimeout(150);
 
@@ -1809,6 +1809,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       const g = window.__game;
       g.debugApplyBuild({ power: 1, agility: 6, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
       g.projectiles = [];
+      g.player.shotsFired = 0;
       g.player.attackTimer = 9999;
       g.player.dashCharges = g.player.maxDashCharges;
       (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
@@ -1855,10 +1856,33 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       null,
       { polling: 20, timeout: 2500 },
     );
-    const bolts16 = await page.evaluate(
-      () => window.__game.projectiles.filter((pr) => pr.kind === 'bolt' && pr.team === 'player').length,
-    );
-    expect(bolts16).toBe(16);
+    const bolts16 = await page.evaluate(() => ({
+      bolts: window.__game.projectiles.filter((pr) => pr.kind === 'bolt' && pr.team === 'player').length,
+      shots: window.__game.player.shotsFired,
+    }));
+    expect(bolts16.bolts).toBe(16);
+    expect(bolts16.shots).toBe(24);
+    // Пассивка Искры: каждые 50 выстрелов дают +1% к критическому урону
+    const passive = await page.evaluate(() => {
+      const g = window.__game;
+      const shotsBefore = g.player.shotsFired;
+      const critBase = g.currentCritMult();
+      g.player.shotsFired = 49;
+      const at49 = g.currentCritMult();
+      g.player.shotsFired = 50;
+      const at50 = g.currentCritMult();
+      g.player.shotsFired = 120;
+      const at120 = g.currentCritMult();
+      const snapshot = window.__app.debugSnapshot();
+      return { shotsBefore, critBase, at49, at50, at120, snapCrit: snapshot.critMult, snapShots: snapshot.shotsFired };
+    });
+    expect(passive.shotsBefore).toBe(24);
+    expect(passive.critBase).toBeCloseTo(2);
+    expect(passive.at49).toBeCloseTo(2);
+    expect(passive.at50).toBeCloseTo(2.01);
+    expect(passive.at120).toBeCloseTo(2.02);
+    expect(passive.snapCrit).toBeCloseTo(2.02);
+    expect(passive.snapShots).toBe(120);
   });
 
   test('Ловкость Бума: скорость +15%, бомба на месте старта (6) и три бомбы треугольником (10)', async ({ page }) => {
@@ -1907,14 +1931,38 @@ test.describe('СУМРАК — ключевые сценарии', () => {
         startX,
         startY,
         charges: g.player.maxDashCharges,
+        duration: bombs[0]?.lob?.dur,
+        radius: bombs[0]?.radius,
+        expectedRadius: (g.hero.bombRadius ?? 82) * g.stats.areaMult * g.stats.bombRadiusMult * 1.15 * 1.5,
       };
     });
     expect(a6.bombCount).toBe(1);
     expect(a6.tx).toBeCloseTo(a6.startX, 1);
     expect(a6.ty).toBeCloseTo(a6.startY, 1);
     expect(a6.charges).toBe(1);
+    expect(a6.duration).toBeCloseTo(2);
+    expect(a6.radius).toBeCloseTo(a6.expectedRadius, 2);
     await page.waitForTimeout(650);
-    // Проверка урона и обычного перемещения Бума
+    // Через 0,65 с бомба ещё не взорвалась; Бум уже переместился
+    const earlyA6 = await page.evaluate(() => {
+      const g = window.__game;
+      const w = window as unknown as { __t: number; __startB: { x: number; y: number } };
+      const target = g.enemies.find((e) => e.id === w.__t);
+      return { hp: target?.hp ?? 0, moved: g.player.x - w.__startB.x, bombs: g.projectiles.filter((pr) => pr.kind === 'bomb').length };
+    });
+    expect(earlyA6.hp).toBe(1000);
+    expect(earlyA6.bombs).toBe(1);
+    expect(earlyA6.moved).toBeGreaterThan(100);
+    // Взрыв происходит через 2 секунды после появления бомбы
+    await page.waitForFunction(
+      () => {
+        const g = window.__game;
+        const target = g.enemies.find((e) => e.id === (window as unknown as { __t: number }).__t);
+        return target !== undefined && target.hp < 1000;
+      },
+      null,
+      { polling: 50, timeout: 3500 },
+    );
     const a6Damage = await page.evaluate(() => {
       const g = window.__game;
       const w = window as unknown as { __t: number; __startB: { x: number; y: number } };
@@ -1922,7 +1970,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       return { hp: target?.hp ?? 0, moved: g.player.x - w.__startB.x };
     });
     expect(a6Damage.hp).toBeLessThan(1000);
-    expect(a6Damage.moved).toBeGreaterThan(70);
+    expect(a6Damage.moved).toBeGreaterThan(100);
 
     const a10 = await page.evaluate(() => {
       const g = window.__game;
@@ -1943,9 +1991,14 @@ test.describe('СУМРАК — ключевые сценарии', () => {
         points: bombs.map((pr) => ({ x: pr.lob?.tx ?? 0, y: pr.lob?.ty ?? 0 })),
         startX,
         startY,
+        durations: bombs.map((pr) => pr.lob?.dur ?? 0),
+        radii: bombs.map((pr) => pr.radius),
+        expectedRadius: (g.hero.bombRadius ?? 82) * g.stats.areaMult * g.stats.bombRadiusMult * 1.15 * 1.5,
       };
     });
     expect(a10.points).toHaveLength(3);
+    a10.durations.forEach((d) => expect(d).toBeCloseTo(2));
+    a10.radii.forEach((r) => expect(r).toBeCloseTo(a10.expectedRadius, 2));
     const avgX = a10.points.reduce((sum, p) => sum + p.x, 0) / 3;
     const avgY = a10.points.reduce((sum, p) => sum + p.y, 0) / 3;
     expect(avgX).toBeCloseTo(a10.startX, 1);
@@ -1959,7 +2012,15 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       Math.hypot(a10.points[2].x - a10.points[0].x, a10.points[2].y - a10.points[0].y),
     ];
     sides.forEach((s) => expect(s).toBeCloseTo(sides[0], 2));
-    await page.waitForTimeout(650);
+    await page.waitForFunction(
+      () => {
+        const g = window.__game;
+        const target = g.enemies.find((e) => e.id === (window as unknown as { __t2: number }).__t2);
+        return target !== undefined && target.hp < 2000;
+      },
+      null,
+      { polling: 50, timeout: 4000 },
+    );
     const a10Hp = await page.evaluate(() => {
       const g = window.__game;
       const target = g.enemies.find((e) => e.id === (window as unknown as { __t2: number }).__t2);
@@ -1999,10 +2060,23 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       const farBehind = g.debugSpawnTarget(-450, 0, 600);
       const front = g.debugSpawnTarget(110, 0, 600);
       (window as unknown as { __ids: number[] }).__ids = [behind.id, farBehind.id, front.id];
+      g.fx.clear();
       (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
-      return { cone: g.stats.dashFrostCone };
+      return {
+        cone: g.stats.dashFrostCone,
+        waves: g.fx.waves.map((w) => ({ arc: w.arc, endRadius: w.endRadius, angle: w.angle, life: w.life })),
+        slashes: g.fx.slashes.length,
+      };
     });
     expect(a6.cone).toBe(true);
+    // Конус Вьюги — расходящаяся волна от героя, а не росчерк-сектор
+    expect(a6.slashes).toBe(0);
+    expect(a6.waves).toHaveLength(1);
+    expect(a6.waves[0].arc).toBeCloseTo(Math.PI / 2);
+    expect(a6.waves[0].arc).toBeLessThanOrEqual(Math.PI);
+    expect(a6.waves[0].endRadius).toBeCloseTo(300, 1);
+    expect(Math.abs(a6.waves[0].angle)).toBeCloseTo(Math.PI, 3);
+    expect(a6.waves[0].life).toBeGreaterThan(0);
     await page.waitForTimeout(100);
     const coneResult = await page.evaluate(() => {
       const g = window.__game;
@@ -2067,7 +2141,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(after.iciclesLeft).toBe(0);
   });
 
-  test('Ловкость Клыка: +1 заряд, урон автоатаки сквозь врагов (6) и усиленный взмах перед рывком (10)', async ({ page }) => {
+  test('Ловкость Клыка: +1 заряд, красная линия с широкой коллизией (6) и усиленный взмах перед рывком (10)', async ({ page }) => {
     await page.evaluate(() => window.__app.startRun('klyk', 'story'));
     await page.waitForTimeout(150);
 
@@ -2091,23 +2165,70 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       g.enemies = [];
       g.projectiles = [];
       g.blasts = [];
+      g.klykDashLines = [];
       g.player.attackTimer = 9999;
       g.player.invuln = 9999;
       g.player.dashCharges = g.player.maxDashCharges;
       const onPath = g.debugSpawnTarget(70, 0, 1000);
-      const offPath = g.debugSpawnTarget(70, 140, 1000);
-      (window as unknown as { __ids: number[] }).__ids = [onPath.id, offPath.id];
+      const nearPath = g.debugSpawnTarget(70, 70, 1000);
+      const offPath = g.debugSpawnTarget(70, 200, 1000);
+      (window as unknown as { __ids: number[] }).__ids = [onPath.id, nearPath.id, offPath.id];
       (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
-      return { through: g.stats.dashSlashThrough };
+      const line = g.klykDashLines[0];
+      return {
+        through: g.stats.dashSlashThrough,
+        lines: g.klykDashLines.length,
+        lineRadius: line?.radius ?? 0,
+        expectedRadius: (g.hero.meleeRange ?? 86) * g.stats.areaMult * g.stats.meleeRangeMult,
+        phase: line?.phase ?? '',
+        baseDamage: g.hero.attackDamage * g.stats.damageMult,
+      };
     });
     expect(a6.through).toBe(true);
-    await page.waitForTimeout(250);
+    expect(a6.lines).toBe(1);
+    expect(a6.lineRadius).toBeCloseTo(a6.expectedRadius, 2);
+    expect(a6.lineRadius).toBeGreaterThan(60);
+    expect(a6.phase).toBe('dash');
+    // Во время рывка и сразу после него урон ещё не наносится — линия ждёт разрыва
+    await page.waitForFunction(
+      () => window.__game.klykDashLines[0]?.phase === 'fuse',
+      null,
+      { polling: 20, timeout: 2000 },
+    );
+    const duringFuse = await page.evaluate(() => {
+      const g = window.__game;
+      const ids = (window as unknown as { __ids: number[] }).__ids;
+      const [onPath, nearPath, offPath] = ids.map((id) => g.enemies.find((e) => e.id === id));
+      return {
+        onPathHp: onPath?.hp ?? 1000,
+        nearPathHp: nearPath?.hp ?? 1000,
+        offPathHp: offPath?.hp ?? 1000,
+        lines: g.klykDashLines.length,
+        timer: g.klykDashLines[0]?.timer ?? 0,
+        lineX2: g.klykDashLines[0]?.x2 ?? 0,
+        playerX: g.player.x,
+      };
+    });
+    expect(duringFuse.onPathHp).toBe(1000);
+    expect(duringFuse.nearPathHp).toBe(1000);
+    expect(duringFuse.offPathHp).toBe(1000);
+    expect(duringFuse.lines).toBe(1);
+    expect(duringFuse.lineX2).toBeCloseTo(duringFuse.playerX, 1);
+    expect(duringFuse.timer).toBeGreaterThan(0);
+    expect(duringFuse.timer).toBeLessThanOrEqual(0.3);
+    // Через 0,3 с после окончания рывка линия разрывается и бьёт по всей широкой коллизии
+    await page.waitForFunction(
+      () => window.__game.klykDashLines.length === 0,
+      null,
+      { polling: 20, timeout: 2000 },
+    );
     const passResult = await page.evaluate(() => {
       const g = window.__game;
-      const [onPath, offPath] = (window as unknown as { __ids: number[] }).__ids.map((id) => g.enemies.find((e) => e.id === id));
-      return { onPathHp: onPath?.hp ?? 1000, offPathHp: offPath?.hp ?? 1000 };
+      const [onPath, nearPath, offPath] = (window as unknown as { __ids: number[] }).__ids.map((id) => g.enemies.find((e) => e.id === id));
+      return { onPathHp: onPath?.hp ?? 1000, nearPathHp: nearPath?.hp ?? 1000, offPathHp: offPath?.hp ?? 1000 };
     });
-    expect(passResult.onPathHp).toBeLessThan(1000);
+    expect(1000 - passResult.onPathHp).toBeCloseTo(a6.baseDamage, 1);
+    expect(1000 - passResult.nearPathHp).toBeCloseTo(a6.baseDamage, 1);
     expect(passResult.offPathHp).toBe(1000);
 
     const a10 = await page.evaluate(() => {
@@ -2116,11 +2237,12 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       g.enemies = [];
       g.projectiles = [];
       g.blasts = [];
+      g.klykDashLines = [];
       g.player.attackTimer = 9999;
       g.player.invuln = 9999;
       g.player.dashCharges = g.player.maxDashCharges;
       const inSlash = g.debugSpawnTarget(140, 0, 2000);
-      const outside = g.debugSpawnTarget(260, 0, 2000);
+      const outside = g.debugSpawnTarget(400, 0, 2000);
       const beforeIn = inSlash.hp;
       const beforeOut = outside.hp;
       (window as unknown as { __ids: number[] }).__ids = [inSlash.id, outside.id];
@@ -2132,12 +2254,18 @@ test.describe('СУМРАК — ключевые сценарии', () => {
         beforeOut,
         baseDamage: g.hero.attackDamage * g.stats.damageMult,
         phantom: g.stats.phantomDash,
+        lines: g.klykDashLines.length,
       };
     });
     expect(a10.phantom).toBe(false);
+    expect(a10.lines).toBe(1);
     expect(a10.beforeIn - a10.inHp).toBeCloseTo(a10.baseDamage * 1.5, 0);
     expect(a10.outHp).toBe(a10.beforeOut);
-    await page.waitForTimeout(250);
+    await page.waitForFunction(
+      () => window.__game.klykDashLines.length === 0,
+      null,
+      { polling: 20, timeout: 2000 },
+    );
     const a10After = await page.evaluate(() => {
       const g = window.__game;
       const [inSlash, outside] = (window as unknown as { __ids: number[] }).__ids.map((id) => g.enemies.find((e) => e.id === id));
@@ -2147,7 +2275,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(a10After.outsideHp).toBe(a10.beforeOut);
   });
 
-  test('Ловкость Мольфара: дальность рывка +20%, талисман молнии через 1 с (6) и 9 молний по 33% (10)', async ({ page }) => {
+  test('Мольфар: дальность рывка +100% (Ловкость 3), талисман через 1 с (6), 9 молний по 33% (10) и урон от дистанции', async ({ page }) => {
     await page.evaluate(() => window.__app.startRun('molfar', 'story'));
     await page.waitForTimeout(150);
 
@@ -2161,7 +2289,8 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       g.player.invuln = 9999;
       g.debugApplyBuild({ power: 1, agility: 3, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
       const startX = g.player.x;
-      const expectedDistance = g.stats.moveSpeed * 3.5 * 0.17 * g.stats.dashDistanceMult;
+      // Базовая скорость рывка 3.5 × 1.5 = 5.25, у Мольфара дальность ×2
+      const expectedDistance = g.stats.moveSpeed * 5.25 * 0.17 * g.stats.dashDistanceMult;
       g.player.dashCharges = g.player.maxDashCharges;
       (g as unknown as { startDash: (x: number, y: number) => void }).startDash(1, 0);
       (window as unknown as { __startX: number }).__startX = startX;
@@ -2170,11 +2299,13 @@ test.describe('СУМРАК — ключевые сценарии', () => {
         cooldown: g.stats.dashCooldownMult,
         distanceMult: g.stats.dashDistanceMult,
         expectedDistance,
+        attackDamage: g.hero.attackDamage,
       };
     });
     expect(a3.charges).toBe(1);
     expect(a3.cooldown).toBeCloseTo(1);
-    expect(a3.distanceMult).toBeCloseTo(1.2);
+    expect(a3.distanceMult).toBeCloseTo(2.0);
+    expect(a3.attackDamage).toBe(8);
     await page.waitForTimeout(250);
     const dashDistance = await page.evaluate(() => window.__game.player.x - (window as unknown as { __startX: number }).__startX);
     expect(dashDistance).toBeCloseTo(a3.expectedDistance, 0);
@@ -2323,6 +2454,45 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       const dist = Math.hypot(echo.x - late10.center.x, echo.y - late10.center.y);
       expect(dist).toBeLessThanOrEqual(85.01);
     }
+  });
+
+  test('Мольфар: пассивка усиливает урон с расстоянием до +150% на 1000, базовая атака снижена до 8', async ({ page }) => {
+    await page.evaluate(() => window.__app.startRun('molfar', 'story'));
+    await page.waitForTimeout(150);
+    const res = await page.evaluate(() => {
+      const g = window.__game;
+      g.mode = 'debug';
+      g.enemies = [];
+      g.projectiles = [];
+      g.blasts = [];
+      g.player.attackTimer = 9999;
+      g.player.invuln = 9999;
+      g.debugApplyBuild({ power: 1, agility: 1, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
+      const distances = [0, 250, 500, 1000, 1200];
+      const results: Array<{ dist: number; dealt: number }> = [];
+      for (const dist of distances) {
+        const target = g.debugSpawnTarget(dist, 0, 50000);
+        const before = target.hp;
+        g.damageEnemy(target, 100, g.player.x, g.player.y, { source: 'weapon', element: 'storm' });
+        results.push({ dist: Math.round(target.x - g.player.x), dealt: before - target.hp });
+      }
+      return {
+        results,
+        attackDamage: g.hero.attackDamage,
+        elementMult: g.stats.elementMult.storm,
+        critChance: g.stats.critChance,
+      };
+    });
+    expect(res.attackDamage).toBe(8);
+    expect(res.critChance).toBe(0);
+    expect(res.results.map((r) => r.dist)).toEqual([0, 250, 500, 1000, 1200]);
+    const base = 100 * res.elementMult;
+    expect(res.results[0].dealt).toBeCloseTo(base, 1);
+    expect(res.results[1].dealt).toBeCloseTo(base * (1 + 0.375), 1);
+    expect(res.results[2].dealt).toBeCloseTo(base * (1 + 0.75), 1);
+    expect(res.results[3].dealt).toBeCloseTo(base * 2.5, 1);
+    // На дистанции больше 1000 бонус не растёт (верхний предел +150%)
+    expect(res.results[4].dealt).toBeCloseTo(base * 2.5, 1);
   });
 
   test('Debug Mode скрыт и недоступен в production-сборке', async ({ page }) => {
