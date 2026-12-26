@@ -18,6 +18,7 @@ import {
   type DebugEnemyCounts,
 } from '../../src/game/debug';
 import { ATTR_MAX, ATTR_MIN } from '../../src/game/constants';
+import { menuTemplate } from '../../src/ui/templates';
 
 describe('Debug Mode helpers', () => {
   it('clamps attribute values to the allowed range', () => {
@@ -92,6 +93,18 @@ describe('Debug Mode helpers', () => {
     expect(slots).toHaveLength(DEBUG_SLOT_COUNT);
     expect(slots.every((slot) => slot === null)).toBe(true);
     expect(cloneDebugCounts({ slime: 2, bat: 0, ghost: -3, boss: 5 })).toEqual({ slime: 2, boss: 1 });
+  });
+
+  it('renders the Debug Mode menu button only when debug mode is available', () => {
+    const base = { storyBest: 0, endlessBest: 0, musicEnabled: true, soundEnabled: true };
+    const devMenu = menuTemplate({ ...base, debugModeAvailable: true });
+    expect(devMenu).toContain('data-action="select-mode" data-mode="debug"');
+    expect(devMenu).toContain('Debug Mode');
+    const prodMenu = menuTemplate({ ...base, debugModeAvailable: false });
+    expect(prodMenu).not.toContain('data-mode="debug"');
+    expect(prodMenu).not.toContain('Debug Mode');
+    // По умолчанию (флаг не передан) режим тоже скрыт
+    expect(menuTemplate(base)).not.toContain('data-mode="debug"');
   });
 
   it('normalizes saved slots from storage and drops malformed entries', () => {

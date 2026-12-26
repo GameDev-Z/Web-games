@@ -2,7 +2,13 @@ import { ATTR_MAX, ATTR_MIN } from './constants';
 import { ALL_ENEMY_DEFS } from './enemies';
 import type { AnyEnemyKind } from './types';
 
-/** Debug Mode — полноценный режим-песочница, доступный из главного меню. */
+/**
+ * Debug Mode доступен только на dev-сервере (`npm run dev`).
+ * В production-сборке (`npm run build`, preview, standalone HTML/exe) режим скрыт и заблокирован.
+ */
+export const DEBUG_MODE_AVAILABLE = import.meta.env.DEV;
+
+/** Debug Mode — режим-песочница для разработки, доступный из главного меню только в dev. */
 export const DEBUG_SLOTS_STORAGE_KEY = 'sumrak.debugSlots.v1';
 export const DEBUG_SLOT_COUNT = 10;
 export const DEBUG_GROUP_ENEMY_LIMIT = 50;

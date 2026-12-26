@@ -509,3 +509,30 @@
 - Нужен ли в Debug Mode отдельный слайдер/поле для точного ввода количества врагов и уровня атрибута (сейчас только `+`/`−`)?
 - Стоит ли добавить в редактор кнопки «Обучить всем способностям» или выбор уровня героя?
 - Не пора ли обновить публичный релиз (сейчас `main` содержит изменения после `v1.0.2`; тег и релиз не создавались).
+
+---
+
+# Двенадцатая итерация — Debug Mode только для `npm run dev`
+
+По запросу пользователя Debug Mode снова скрыт от обычных игроков: полноценный редактор из одиннадцатой итерации остался, но доступен только при запуске через `npm run dev`. Ветка `feature/debug-mode-dev-only`, влита в `main` через `--no-ff`; релиз и тег не создавались.
+
+## Что изменено
+
+- **Флаг доступности.** В `src/game/debug.ts` добавлен `DEBUG_MODE_AVAILABLE = import.meta.env.DEV`: `true` на Vite dev-сервере (`npm run dev`), `false` в production-сборке (`vite build`, `vite preview`, standalone `sumrak.html` и `.exe`).
+- **Главное меню.** `menuTemplate` получил параметр `debugModeAvailable`; кнопка Debug Mode рендерится только при `true`. В production в меню остаются только «Сюжетный режим» и «Бесконечный режим».
+- **Защита от программного включения.** `App.goHeroSelect`, `App.startRun` и `Game.startRun` подменяют `mode: 'debug'` на `'story'` при недоступном режиме; `select-mode` игнорирует debug; `openDebugEditor`/`toggleDebugEditor` и обработка debug-хоткеев дополнительно проверяют флаг. В production не читаются и не пишутся слоты `sumrak.debugSlots.v1`.
+- **Методы редактора.** `Game.debugSetAttribute`, `debugSetArtifact`, `debugSummonEnemies`, `debugClearEnemies` в production возвращают `false`/пустой массив и ничего не меняют; старые тестовые хуки (`debugGainXp`, `debugSetTime`, `debugSpawnBoss` и т. п.) не затронуты.
+- **E2E-инфраструктура.** Playwright-конфиг разделён на два проекта: `production` (сборка + `vite preview` на 4173, 21 сценарий) и `dev` (`npm run dev` на 5173, 2 сценария Debug Mode). Сами сценарии Debug Mode вынесены в `tests/e2e/debug.spec.ts`; в `tests/e2e/game.spec.ts` добавлен production-сценарий, проверяющий отсутствие кнопки/редактора/`F2`, подмену `debug` на `story` и блокировку методов.
+- **Unit-тест.** Добавлена проверка, что `menuTemplate` показывает кнопку Debug Mode только при `debugModeAvailable: true`.
+- **Документация.** Обновлены `README.md`, `docs/GDD.md`, `docs/PITCH_DECK.md`, `docs/pitch-deck.html`.
+
+## Тесты
+
+- `npm run build` — успешно; production-бандл уменьшился (~373.7 КБ JS вместо ~377.9 КБ) за счёт отсечения части debug-кода.
+- `npm test` — **77 unit-тестов** (9 файлов).
+- `npm run test:e2e` — **23 сценария**: 21 в проекте `production` (включая «Debug Mode скрыт и недоступен в production-сборке») и 2 в проекте `dev` (редактор и слоты на `npm run dev`).
+
+## Открытые вопросы
+
+- Нужно ли в dev-сборке дополнительно помечать кнопку Debug Mode бейджем «DEV» (сейчас в подписи указано «только dev»)?
+- Нужен ли отдельный скрипт для запуска только dev-e2e (`npm run test:e2e:dev`) или достаточно `npx playwright test --project=dev`?

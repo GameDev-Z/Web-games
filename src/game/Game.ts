@@ -73,7 +73,7 @@ import type {
 import { getEnemyDef, createEnemy, updateEnemyAI, handleEnemyDeath, BOSS_DEF, ENEMY_DEFS, MINIBOSS_DEFS } from './enemies';
 import { ARTIFACT_LIST, artifactChoices, artifactPotency, getArtifact } from './artifacts';
 import { bossChargeTarget } from './bossAI';
-import { clampDebugAttr, DEBUG_GROUP_TOTAL_LIMIT, isValidEnemyKind } from './debug';
+import { clampDebugAttr, DEBUG_GROUP_TOTAL_LIMIT, DEBUG_MODE_AVAILABLE, isValidEnemyKind } from './debug';
 import {
   MINIBOSS_ROTATION,
   STORY_WAVES,
@@ -362,9 +362,11 @@ export class Game {
     const seed = options.seed ?? ((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0);
     this.rng.reseed(seed);
     this.minibossOrder = minibossOrderForSeed(seed);
+    // Debug Mode — только для dev-сервера (`npm run dev`); в production-сборке запускается сюжет
+    const mode: ModeId = options.mode === 'debug' && !DEBUG_MODE_AVAILABLE ? 'story' : options.mode;
 
     this.hero = hero;
-    this.mode = options.mode;
+    this.mode = mode;
     this.stats = stats;
     this.dashCooldownBase = hero.dashCooldown ?? 2.2;
     this.time = 0;
@@ -376,9 +378,9 @@ export class Game {
     this.artifactBonus = 0;
     this.waveIndex = 0;
     this.waveStatus =
-      options.mode === 'debug'
+      mode === 'debug'
         ? { index: 0, name: 'Песочница', subtitle: 'Debug Mode — враги только по вызову', totalWaves: null }
-        : { index: 0, name: '', subtitle: '', totalWaves: options.mode === 'story' ? STORY_WAVE_COUNT : null };
+        : { index: 0, name: '', subtitle: '', totalWaves: mode === 'story' ? STORY_WAVE_COUNT : null };
     this.boss = null;
     this.bossSpawned = false;
     this.bossLoop = 0;
@@ -414,7 +416,7 @@ export class Game {
     this.waveAnnouncementIndex = -1;
     this.victoryCountdown = -1;
     this.eventLog = [];
-    this.debugMode = options.mode === 'debug';
+    this.debugMode = mode === 'debug';
     this.dustTimer = 0;
 
     this.player = {
@@ -5438,6 +5440,7 @@ export class Game {
 
   /** Вручную задаёт уровень атрибута в Debug Mode и пересчитывает статы. */
   debugSetAttribute(attr: AttrId, value: number): boolean {
+    if (!DEBUG_MODE_AVAILABLE) return false;
     const p = this.player;
     if (!p || (this.state !== 'running' && this.state !== 'paused')) return false;
     const nextValue = clampDebugAttr(value);
@@ -5498,7 +5501,7 @@ export class Game {
 
   /** Призывает указанных врагов кольцом рядом с героем (Debug Mode). */
   debugSummonEnemies(kinds: readonly AnyEnemyKind[]): Enemy[] {
-    if (!this.player || (this.state !== 'running' && this.state !== 'paused')) return [];
+    if (!DEBUG_MODE_AVAILABLE || !this.player || (this.state !== 'running' && this.state !== 'paused')) return [];
     const valid = kinds.filter(isValidEnemyKind).slice(0, DEBUG_GROUP_TOTAL_LIMIT);
     if (valid.length === 0) return [];
 
@@ -5560,6 +5563,7 @@ export class Game {
 
   /** Добавляет или убирает артефакт в Debug Mode, пересчитывая характеристики героя. */
   debugSetArtifact(id: ArtifactId, owned: boolean): boolean {
+    if (!DEBUG_MODE_AVAILABLE) return false;
     const p = this.player;
     if (!p || (this.state !== 'running' && this.state !== 'paused')) return false;
     if (!ARTIFACT_LIST.some((art) => art.id === id)) return false;
@@ -5586,6 +5590,7 @@ export class Game {
 
   /** Убирает всех призванных врагов и их снаряды с поля (Debug Mode). */
   debugClearEnemies(): void {
+    if (!DEBUG_MODE_AVAILABLE) return;
     this.enemies = [];
     this.boss = null;
     this.bossSpawned = false;
