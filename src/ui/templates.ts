@@ -131,6 +131,7 @@ export interface MenuParams {
   endlessBest: number;
   musicEnabled: boolean;
   soundEnabled: boolean;
+  debugModeAvailable?: boolean;
 }
 
 export function menuTemplate(p: MenuParams): string {
@@ -164,11 +165,15 @@ export function menuTemplate(p: MenuParams): string {
             <span class="btn-body"><strong>Бесконечный режим</strong><small>Волны без конца · босс каждые 5 волн</small></span>
             <span class="btn-arrow">›</span>
           </button>
-          <button class="btn btn--debug btn--mode" data-action="select-mode" data-mode="debug">
+          ${
+            p.debugModeAvailable
+              ? `<button class="btn btn--debug btn--mode" data-action="select-mode" data-mode="debug">
             <span class="btn-ic btn-ic--round">${icon('bug')}</span>
-            <span class="btn-body"><strong>Debug Mode</strong><small>Песочница · группы врагов 1–0 · редактор</small></span>
+            <span class="btn-body"><strong>Debug Mode</strong><small>Песочница · группы врагов 1–0 · редактор · только dev</small></span>
             <span class="btn-arrow">›</span>
-          </button>
+          </button>`
+              : ''
+          }
           <div class="menu-secondary">
             <button class="btn btn--ghost" data-action="open-bestiary">${icon('book')} <span>Бестиарий</span> <span class="pill">15 + 1</span></button>
             <button class="btn btn--ghost" data-action="open-howto">${icon('help')} <span>Как играть</span></button>

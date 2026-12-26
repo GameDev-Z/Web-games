@@ -9,6 +9,7 @@ import type { AbilityDef, AnyEnemyKind, ArtifactDef, ArtifactId, AttrId, Element
 import { drawHeroPortrait } from './game/render/heroArt';
 import { drawEnemyPortrait } from './game/render/enemyArt';
 import {
+  DEBUG_MODE_AVAILABLE,
   DEBUG_SLOTS_STORAGE_KEY,
   DEBUG_SLOT_COUNT,
   cloneDebugCounts,
@@ -150,14 +151,17 @@ export class App {
     } catch {
       /* noop */
     }
-    try {
-      this.debugSlots = normalizeDebugSlots(localStorage.getItem(DEBUG_SLOTS_STORAGE_KEY));
-    } catch {
-      this.debugSlots = createEmptyDebugSlots();
+    if (DEBUG_MODE_AVAILABLE) {
+      try {
+        this.debugSlots = normalizeDebugSlots(localStorage.getItem(DEBUG_SLOTS_STORAGE_KEY));
+      } catch {
+        this.debugSlots = createEmptyDebugSlots();
+      }
     }
   }
 
   private saveDebugSlots(): void {
+    if (!DEBUG_MODE_AVAILABLE) return;
     write(DEBUG_SLOTS_STORAGE_KEY, JSON.stringify(this.debugSlots));
   }
 
@@ -244,7 +248,7 @@ export class App {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.screen === 'game') {
-      if (this.game.mode === 'debug') {
+      if (DEBUG_MODE_AVAILABLE && this.game.mode === 'debug') {
         const debugState = this.game.state;
         if (e.code === 'F2') {
           e.preventDefault();
@@ -354,7 +358,11 @@ export class App {
       switch (action) {
         case 'select-mode': {
           const mode: ModeId =
-            target.dataset.mode === 'endless' ? 'endless' : target.dataset.mode === 'debug' ? 'debug' : 'story';
+            target.dataset.mode === 'endless'
+              ? 'endless'
+              : target.dataset.mode === 'debug' && DEBUG_MODE_AVAILABLE
+                ? 'debug'
+                : 'story';
           this.audio.play('uiClick');
           this.goHeroSelect(mode);
           break;
@@ -518,7 +526,7 @@ export class App {
   }
 
   private openDebugEditor(): void {
-    if (this.screen !== 'game' || this.game.mode !== 'debug' || !this.hud || !this.game.player) return;
+    if (!DEBUG_MODE_AVAILABLE || this.screen !== 'game' || this.game.mode !== 'debug' || !this.hud || !this.game.player) return;
     if (this.debugEditorOpen) return;
     if (this.game.state !== 'running' && this.game.state !== 'paused') return;
     this.debugEditorOpen = true;
@@ -552,7 +560,7 @@ export class App {
   }
 
   private toggleDebugEditor(): void {
-    if (this.game.mode !== 'debug') return;
+    if (!DEBUG_MODE_AVAILABLE || this.game.mode !== 'debug') return;
     if (this.debugEditorOpen) this.closeDebugEditor();
     else this.openDebugEditor();
   }
@@ -845,13 +853,15 @@ export class App {
       endlessBest: this.records.endlessBest,
       musicEnabled: this.musicEnabled,
       soundEnabled: this.soundEnabled,
+      debugModeAvailable: DEBUG_MODE_AVAILABLE,
     });
     if (playSoundTrack || this.audio.currentTrack === 'none') this.audio.playMusic('menu');
     this.animatePortraits(performance.now(), true);
   }
 
   goHeroSelect(mode: ModeId, playSoundTrack = true): void {
-    this.mode = mode;
+    const safeMode: ModeId = mode === 'debug' && !DEBUG_MODE_AVAILABLE ? 'story' : mode;
+    this.mode = safeMode;
     this.hud = null;
     this.resetDebugEditorState();
     this.clearToasts();
@@ -859,7 +869,7 @@ export class App {
     this.game.enterAttract();
     this.setScreen('hero-select');
     this.host.innerHTML = heroSelectTemplate({
-      mode,
+      mode: safeMode,
       selectedHero: this.selectedHero,
       musicEnabled: this.musicEnabled,
       soundEnabled: this.soundEnabled,
@@ -899,11 +909,14 @@ export class App {
   // ── Запуск забега ──────────────────────────────────────────────────────────
 
   startRun(heroId: HeroId, mode: ModeId): void {
+    // Debug Mode доступен только в dev-режиме (`npm run dev`); в production-сборке
+    // попытка запустить его программно приводит к обычному сюжетному забегу.
+    const safeMode: ModeId = mode === 'debug' && !DEBUG_MODE_AVAILABLE ? 'story' : mode;
     // Звук разблокируется только реальным жестом пользователя (pointerdown/keydown),
     // поэтому здесь не создаём AudioContext принудительно.
     this.clearToasts();
     this.selectedHero = heroId;
-    this.mode = mode;
+    this.mode = safeMode;
     write(STORAGE_KEYS.lastHero, heroId);
     this.hud = null;
     this.artifactPicking = false;
@@ -915,13 +928,13 @@ export class App {
     this.setScreen('game');
     this.host.innerHTML = '';
     // Сначала запускаем игру (события баннеров уйдут в toast-layer), затем строим HUD
-    this.game.startRun({ heroId, mode });
-    const hud = new HudController(this.host, this.game, mode === 'debug');
+    this.game.startRun({ heroId, mode: safeMode });
+    const hud = new HudController(this.host, this.game, safeMode === 'debug');
     this.hud = hud;
     hud.setSoundState(this.musicEnabled, this.soundEnabled);
     hud.update();
     this.audio.playMusic('battle');
-    if (mode === 'debug') {
+    if (safeMode === 'debug') {
       // На этапе составления группы сразу открываем редактор; враги не появляются сами
       this.debugDraft = {};
       this.debugActiveSlot = 0;
