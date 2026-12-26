@@ -1521,18 +1521,19 @@ export class Game {
         const range = this.klykMeleeRange();
         const arc = clampConeArc((hero.meleeArc ?? 2.0) * stats.meleeArcMult);
         let totalDealt = 0;
+        // Все дуги идут в одном направлении, но с разным радиусом:
+        // основная — полный радиус атаки, каждая следующая — на 22% меньше.
         for (let i = 0; i < arcs; i++) {
-          const offset = (i - (arcs - 1) / 2) * 0.44;
-          const angle = targetAngle + offset;
+          const radius = range * Math.max(0.45, 1 - i * 0.22);
           const crit = this.rng.chance(stats.critChance);
           const hitDamage = baseDamage * (crit ? critMult : 1);
-          this.fx.slash(p.x, p.y - 6, angle, range, arc, hero.colors.secondary, i % 2 === 0 ? 1 : -1, 0.24);
+          this.fx.slash(p.x, p.y - 6, targetAngle, radius, arc, hero.colors.secondary, 1, 0.24);
           for (const enemy of this.enemies) {
             if (enemy.hp <= 0) continue;
             const d = Math.hypot(enemy.x - p.x, enemy.y - p.y);
-            if (d > range + enemy.radius) continue;
+            if (d > radius + enemy.radius) continue;
             const a = Math.atan2(enemy.y - p.y, enemy.x - p.x);
-            if (Math.abs(angleDiff(angle, a)) > arc / 2 && d > enemy.radius) continue;
+            if (Math.abs(angleDiff(targetAngle, a)) > arc / 2 && d > enemy.radius) continue;
             totalDealt += this.damageEnemy(enemy, hitDamage, p.x, p.y, {
               source: 'weapon',
               element: hero.element,
@@ -1544,12 +1545,13 @@ export class Game {
             });
           }
           if (stats.slashWave) {
+            const startDist = 20 + i * 14;
             this.spawnPlayerProjectile({
               kind: 'crescent',
-              x: p.x + Math.cos(angle) * 20,
-              y: p.y + Math.sin(angle) * 20 - 4,
-              vx: Math.cos(angle) * 520,
-              vy: Math.sin(angle) * 520,
+              x: p.x + Math.cos(targetAngle) * startDist,
+              y: p.y + Math.sin(targetAngle) * startDist - 4,
+              vx: Math.cos(targetAngle) * 520,
+              vy: Math.sin(targetAngle) * 520,
               radius: 15,
               damage: baseDamage * 0.45,
               pierce: 2,
