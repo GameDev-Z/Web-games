@@ -26,11 +26,11 @@ const attrs = (p: number, a: number, v: number, ar: number, el = 1, res = 1, lk 
 });
 
 describe('artifact collection', () => {
-  it('defines 25 unique artifacts with icons, descriptions and flavor', () => {
-    expect(ARTIFACT_LIST).toHaveLength(25);
-    expect(ARTIFACT_IDS).toHaveLength(25);
-    expect(new Set(ARTIFACT_LIST.map((a) => a.id)).size).toBe(25);
-    expect(new Set(ARTIFACT_LIST.map((a) => a.name)).size).toBe(25);
+  it('defines 26 unique artifacts with icons, descriptions and flavor', () => {
+    expect(ARTIFACT_LIST).toHaveLength(26);
+    expect(ARTIFACT_IDS).toHaveLength(26);
+    expect(new Set(ARTIFACT_LIST.map((a) => a.id)).size).toBe(26);
+    expect(new Set(ARTIFACT_LIST.map((a) => a.name)).size).toBe(26);
     expect(new Set(ARTIFACT_LIST.map((a) => a.icon)).size).toBeGreaterThanOrEqual(23);
     for (const artifact of ARTIFACT_LIST) {
       expect(artifact.description.length).toBeGreaterThan(12);
@@ -44,7 +44,7 @@ describe('artifact collection', () => {
     }
     // Редких больше, эпические — заготовки, легендарные — ядро билдов
     const rarities = ARTIFACT_LIST.map((a) => a.rarity);
-    expect(rarities.filter((r) => r === 'rare')).toHaveLength(11);
+    expect(rarities.filter((r) => r === 'rare')).toHaveLength(12);
     expect(rarities.filter((r) => r === 'epic')).toHaveLength(10);
     expect(rarities.filter((r) => r === 'legendary')).toHaveLength(4);
   });
@@ -182,8 +182,8 @@ describe('artifact effects in derived stats', () => {
     const vyugaPulseFast = deriveStats(HEROES.vyuga, attrs(1, 1, 1, 1, 6), ['hourglass']);
     expect(vyugaPulse.supportPulses[0].interval).toBeCloseTo(7);
     expect(vyugaPulseFast.supportPulses[0].interval).toBeCloseTo(7 * 0.9);
-    const iskraStrike = deriveStats(HEROES.iskra, attrs(1, 1, 1, 6), ['hourglass']);
-    expect(iskraStrike.periodicStrike?.interval).toBeCloseTo(4.5 * 0.9);
+    const iskraTome = deriveStats(HEROES.iskra, baseAttrs(), ['experience_book']);
+    expect(iskraTome.xpMult).toBeCloseTo(1.25);
 
     const lens = deriveStats(hero, baseAttrs(), ['star_lens']);
     expect(lens.areaMult).toBeCloseTo(1.18);

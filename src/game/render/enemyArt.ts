@@ -2431,6 +2431,9 @@ export function drawEnemyPortrait(
     poisonDps: 0,
     poisonTick: 0,
     shockUntil: 0,
+    slowElapsed: 0,
+    frozenUntil: 0,
+    klykMarked: false,
   };
   if (kind === 'boss') {
     dummy.boss = {

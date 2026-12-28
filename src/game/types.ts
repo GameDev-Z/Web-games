@@ -40,7 +40,8 @@ export type ArtifactId =
   | 'frost_beads'
   | 'storm_horseshoe'
   | 'toxic_tooth'
-  | 'second_heart';
+  | 'second_heart'
+  | 'experience_book';
 
 export type ArtifactRarity = 'rare' | 'epic' | 'legendary';
 
@@ -366,6 +367,46 @@ export interface DerivedStats {
   aura: AuraSpec | null;
   periodicStrike: PeriodicStrikeSpec | null;
   periodicNova: PeriodicNovaSpec | null;
+  /** Искра, Магия 3: шанс выпустить дополнительную пулю */
+  iskraDoubleShotChance: number;
+  /** Искра, Магия 6: каждая N-я пуля усилена (скорость/урон ×1.5, бесконечное пробивание) */
+  iskraEmpoweredShotEvery: number;
+  iskraEmpoweredShotSpeedMult: number;
+  iskraEmpoweredShotDamageMult: number;
+  /** Устаревшие поля (оставлены для совместимости, эффект отключён) */
+  iskraCritExplosion: boolean;
+  iskraCritExplosionFrac: number;
+  iskraCritExplosionRadius: number;
+  /** Искра, Магия 10: шанс и доля макс. HP дополнительного урона по цели с полным здоровьем */
+  iskraFullHpBonusChance: number;
+  iskraFullHpBonusPct: number;
+  /** Бум, Магия 3: множитель дальности атаки */
+  bombAttackRangeMult: number;
+  /** Бум, Магия 6: мина */
+  bumMineInterval: number;
+  bumMineDamageMult: number;
+  bumMineTriggerRadius: number;
+  bumMineBlastRadius: number;
+  /** Бум, Магия 10: машина вместо рывка */
+  bumCarUnlocked: boolean;
+  bumCarCooldown: number;
+  /** Вьюга, Магия 3: замедление усиливает ледяной урон */
+  vyugaFrostSlowAmp: boolean;
+  /** Вьюга, Магия 6: метель вокруг героя */
+  vyugaBlizzard: boolean;
+  vyugaBlizzardRadius: number;
+  vyugaBlizzardDamage: number;
+  vyugaBlizzardSlowBonus: number;
+  /** Вьюга, Магия 10: превращение замедленных врагов в лёд */
+  vyugaFreeze: boolean;
+  /** Клык, Магия 6/10: метки и теневые копии */
+  klykMarkInterval: number;
+  klykMaxMarks: number;
+  /** Мольфар: пассивный урон на дистанции и грозовые тучи */
+  molfarDistanceMaxMult: number;
+  molfarStormCloudInterval: number;
+  molfarStormCloudAttacks: number;
+  molfarStormCloudFollow: boolean;
   bombRadiusMult: number;
   bombDoubleBlast: boolean;
   pickupHeal: number;
@@ -466,6 +507,15 @@ export interface PlayerState {
   /** Временное ускорение от способностей Удачи */
   hasteUntil: number;
   hasteFactor: number;
+  /** Таймеры новых способностей Магии */
+  bumMineTimer: number;
+  bumCarReadyAt: number;
+  blizzardTimer: number;
+  klykMarkTimer: number;
+  molfarCloudTimer: number;
+  /** Импульс отбрасывания игрока (например, взрыв мины Бума) */
+  knockVx: number;
+  knockVy: number;
   /**
    * Недавние источники урона: каждая уникальная сущность (враг, снаряд,
    * взрыв, облако) не может ранить героя повторно в течение 0,5 с.
@@ -557,6 +607,57 @@ export interface Enemy {
   poisonTick: number;
   /** Шок (гроза): +12% получаемого урона */
   shockUntil: number;
+  /** Непрерывное время под замедлением (Вьюга, Магия 10) */
+  slowElapsed: number;
+  /** Заморозка в ледяной кристалл до этого времени */
+  frozenUntil: number;
+  /** Метка Клыка (Магия 6/10) */
+  klykMarked: boolean;
+}
+
+/** Мина Бума (Магия 6). */
+export interface BumMine {
+  id: number;
+  x: number;
+  y: number;
+  triggerRadius: number;
+  blastRadius: number;
+  damage: number;
+}
+
+/** Машина Бума (Магия 10). */
+export interface BumCar {
+  id: number;
+  x: number;
+  y: number;
+  dirX: number;
+  dirY: number;
+  life: number;
+  maxLife: number;
+  driverInside: boolean;
+}
+
+/** Грозовая туча Мольфара (Магия 6/10). */
+export interface StormCloud {
+  id: number;
+  x: number;
+  y: number;
+  timer: number;
+  attacksLeft: number;
+  follow: boolean;
+  radius: number;
+}
+
+/** Теневая копия Клыка (Магия 6/10). */
+export interface KlykShadow {
+  id: number;
+  x: number;
+  y: number;
+  angle: number;
+  timer: number;
+  maxTimer: number;
+  enemyId: number;
+  attacked: boolean;
 }
 
 /** Красная линия, оставленная рывком Клыка (Ловкость 6) до разрыва через 0,3 с. */
@@ -612,6 +713,8 @@ export interface Projectile {
   bounce: number;
   hitIds: Set<number>;
   crit: boolean;
+  /** Усиленная пуля Искры (каждая 5-я): 1.5× скорость/урон и бесконечное пробивание */
+  empowered?: boolean;
   fromHero: boolean;
   knockback: number;
   slowFactor?: number;

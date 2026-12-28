@@ -40,9 +40,17 @@ describe('Camera', () => {
   it('computes zoom and view size for a desktop viewport', () => {
     const cam = new Camera();
     cam.resize(1440, 900);
-    expect(cam.zoom).toBeGreaterThan(1);
+    expect(cam.zoom).toBeCloseTo((1440 / 1180) * 0.6);
     expect(cam.viewW).toBeCloseTo(1440 / cam.zoom);
     expect(cam.viewH).toBeCloseTo(900 / cam.zoom);
+  });
+
+  it('gives the same wider FOV at 100% browser zoom as 60% browser zoom', () => {
+    const cam = new Camera();
+    cam.resize(1920, 1080);
+    expect(cam.zoom).toBeCloseTo(1.28 * 0.6);
+    expect(cam.viewW).toBeCloseTo(2500);
+    expect(cam.viewH).toBeCloseTo(1080 / (1.28 * 0.6));
   });
 
   it('clamps its center to arena bounds', () => {

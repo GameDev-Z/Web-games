@@ -5,6 +5,9 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    // Автопредпросмотр/отслеживание файлов отключены: игра пересобирается вручную,
+    // а watcher не расходует inotify-наблюдатели и не вызывает ENOSPC.
+    watch: null,
   },
   preview: {
     port: 4173,

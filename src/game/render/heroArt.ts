@@ -168,10 +168,11 @@ function drawIskra(ctx: Ctx, t: number, moving: boolean, flash: number): void {
   // Голова
   fillCircle(ctx, 0, -32, 25, '#ffe1c2', INK, 4.8);
   // Румянец
+  ctx.save();
   ctx.globalAlpha *= 0.55;
   fillEllipse(ctx, -14, -25, 6, 4, '#ff8f8f');
   fillEllipse(ctx, 15, -25, 6, 4, '#ff8f8f');
-  ctx.globalAlpha /= 0.55;
+  ctx.restore();
 
   // Волосы: огненная чёлка и объём
   ctx.beginPath();

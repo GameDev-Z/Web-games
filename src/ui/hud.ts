@@ -10,6 +10,7 @@ import { icon, formatScore, formatTime, touchControlsTemplate, type IconName } f
 
 const COOLDOWN_RADIUS = 18.5;
 const COOLDOWN_CIRCUMFERENCE = 2 * Math.PI * COOLDOWN_RADIUS;
+const ISKRA_CRIT_RING_CIRCUMFERENCE = 2 * Math.PI * 42;
 
 function hudMarkup(debugEnabled: boolean): string {
   return `
@@ -30,6 +31,17 @@ function hudMarkup(debugEnabled: boolean): string {
           <div class="bar bar--xp">
             <div class="bar-fill" data-hud="xp-fill"></div>
             <span class="bar-text bar-text--xp" data-hud="xp-text">Ур. 1</span>
+          </div>
+        </div>
+        <div class="iskra-crit-counter" data-hud="iskra-crit" hidden title="Бонусный критический урон Искры">
+          <svg class="iskra-crit-ring" viewBox="0 0 100 100" aria-hidden="true">
+            <circle class="iskra-crit-track" cx="50" cy="50" r="42"></circle>
+            <circle class="iskra-crit-progress" cx="50" cy="50" r="42"></circle>
+          </svg>
+          <div class="iskra-crit-center">
+            <span class="iskra-crit-label">КРИТ</span>
+            <strong data-hud="iskra-crit-bonus">+0%</strong>
+            <small data-hud="iskra-crit-next">0/50</small>
           </div>
         </div>
       </div>
@@ -84,11 +96,21 @@ function hudMarkup(debugEnabled: boolean): string {
           <span class="dash-pips" data-hud="dash-pips"></span>
         </div>
       </div>
-      <div class="hud-hint panel">${
-        debugEnabled
-          ? '<kbd>1</kbd>–<kbd>0</kbd> вызов <span>·</span> <kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>0</kbd> сохранить <span>·</span> <kbd>F2</kbd> редактор'
-          : '<kbd>WASD</kbd> движение <span>·</span> <kbd>Пробел</kbd> рывок <span>·</span> атака сама'
-      }</div>
+      <div class="hud-hint panel">
+        ${
+          debugEnabled
+            ? `<span class="hud-hint-group"><kbd>1</kbd>–<kbd>0</kbd> вызов</span>
+               <span class="hud-hint-sep">·</span>
+               <span class="hud-hint-group"><kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>0</kbd> сохранить</span>
+               <span class="hud-hint-sep">·</span>
+               <span class="hud-hint-group"><kbd>F2</kbd> редактор</span>`
+            : `<span class="hud-hint-group"><kbd>WASD</kbd> движение</span>
+               <span class="hud-hint-sep">·</span>
+               <span class="hud-hint-group"><kbd>Пробел</kbd> рывок</span>
+               <span class="hud-hint-sep">·</span>
+               <span class="hud-hint-group">атака сама</span>`
+        }
+      </div>
     </div>
 
     ${touchControlsTemplate()}
@@ -116,6 +138,8 @@ export class HudController {
   private readonly bossFill: HTMLElement;
   private readonly bossPhase: HTMLElement;
   private readonly cooldownWrap: HTMLElement;
+  private readonly iskraCritRing: SVGCircleElement | null;
+  private lastIskraCritSig = '';
   private lastSlow: boolean | null = null;
 
   constructor(
@@ -126,7 +150,7 @@ export class HudController {
     this.root = document.createElement('div');
     this.root.className = 'hud';
     this.root.dataset.hudRoot = '';
-    this.root.innerHTML = `${hudMarkup(debugEnabled)}<div class="modal-root" data-modal-root></div>`;
+    this.root.innerHTML = `<div class="hud-layer">${hudMarkup(debugEnabled)}</div><div class="modal-root" data-modal-root></div>`;
     host.appendChild(this.root);
     this.modalRoot = this.root.querySelector<HTMLElement>('[data-modal-root]')!;
     this.root.querySelectorAll<HTMLElement>('[data-hud]').forEach((el) => {
@@ -139,6 +163,11 @@ export class HudController {
     this.bossFill = this.els['boss-fill'];
     this.bossPhase = this.els['boss-phase'];
     this.cooldownWrap = this.els['cooldowns'];
+    this.iskraCritRing = this.root.querySelector<SVGCircleElement>('.iskra-crit-progress');
+    if (this.iskraCritRing) {
+      this.iskraCritRing.style.strokeDasharray = `${ISKRA_CRIT_RING_CIRCUMFERENCE}`;
+      this.iskraCritRing.style.strokeDashoffset = `${ISKRA_CRIT_RING_CIRCUMFERENCE}`;
+    }
 
     this.els['hero-name'].textContent = game.hero.name;
     const elemBadge = game.hero.element === 'physical' ? 'Физ.' : game.hero.elementName;
@@ -150,6 +179,31 @@ export class HudController {
 
     this.bindTouch();
     this.update();
+  }
+
+  /** Счётчик бонусного критического урона Искры: круг под панелью здоровья с дугой прогресса. */
+  private updateIskraCritCounter(): void {
+    const counter = this.els['iskra-crit'];
+    if (!counter) return;
+    if (this.game.hero.id !== 'iskra') {
+      counter.hidden = true;
+      return;
+    }
+    counter.hidden = false;
+    const info = this.game.getIskraCritCounter();
+    const sig = `${info.bonusPercent}|${info.shotsIntoStep}`;
+    if (sig === this.lastIskraCritSig) return;
+    this.lastIskraCritSig = sig;
+    if (this.iskraCritRing) {
+      this.iskraCritRing.style.strokeDashoffset = `${(ISKRA_CRIT_RING_CIRCUMFERENCE * (1 - info.progress)).toFixed(2)}`;
+    }
+    const bonus = this.els['iskra-crit-bonus'];
+    if (bonus) bonus.textContent = `+${info.bonusPercent}%`;
+    const next = this.els['iskra-crit-next'];
+    if (next) next.textContent = `${info.shotsIntoStep}/${info.shotsPerStep}`;
+    const remaining = info.shotsPerStep - info.shotsIntoStep;
+    counter.title = `Бонусный критический урон: +${info.bonusPercent}%. До следующего +1%: ${remaining} выстр.`;
+    counter.setAttribute('aria-label', counter.title);
   }
 
   setSoundState(musicEnabled: boolean, soundEnabled: boolean): void {
@@ -190,6 +244,7 @@ export class HudController {
     this.els['xp-fill'].style.width = `${(xpRatio * 100).toFixed(1)}%`;
     this.els['xp-text'].textContent = maxed ? 'МАКС' : `Ур. ${p.level}`;
     this.els['level'].textContent = String(p.level);
+    this.updateIskraCritCounter();
 
     // Волна, таймер, босс
     const st = g.waveStatus;

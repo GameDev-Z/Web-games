@@ -1,6 +1,9 @@
 import { ARENA_H, ARENA_W } from './constants';
 import { clamp } from './rng';
 
+/** Дополнительное отдаление камеры: даёт тот же FOV, что и 60% масштаб браузера. */
+const CAMERA_FOV_SCALE = 0.6;
+
 export class Camera {
   x = ARENA_W / 2;
   y = ARENA_H / 2;
@@ -14,7 +17,7 @@ export class Camera {
   resize(w: number, h: number): void {
     this.screenW = Math.max(1, w);
     this.screenH = Math.max(1, h);
-    this.zoom = clamp(Math.min(w / 1180, h / 680), 0.7, 1.28);
+    this.zoom = clamp(Math.min(w / 1180, h / 680), 0.7, 1.28) * CAMERA_FOV_SCALE;
     this.viewW = w / this.zoom;
     this.viewH = h / this.zoom;
     this.clampPosition();

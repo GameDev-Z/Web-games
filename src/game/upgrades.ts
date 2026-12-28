@@ -72,8 +72,8 @@ export const ATTR_DEFS: Record<AttrId, AttrDef> = {
     id: 'arcana',
     name: 'Магия',
     short: 'МАГ',
-    tagline: 'Сильнее способности и сбор опыта',
-    perPoint: '+6% область, +6% сбор, +2% опыт, +5% сила способностей',
+    tagline: 'Сильнее способности и шире радиус сбора',
+    perPoint: '+6% область, +10% сбор, +5% сила способностей',
     icon: '✦',
     color: '#c49bff',
     thresholds: [...CORE_THRESHOLDS],
@@ -213,8 +213,8 @@ export function deriveStats(
     moveSpeed: hero.moveSpeed * (1 + 0.03 * (a - 1)),
     attackSpeedMult: 1 + 0.035 * (a - 1),
     areaMult: 1 + 0.06 * (ar - 1),
-    pickupRadius: 86 * (1 + 0.06 * (ar - 1)),
-    xpMult: 1 + 0.02 * (ar - 1),
+    pickupRadius: 86 * (1 + 0.1 * (ar - 1)),
+    xpMult: 1,
     abilityMult: 1 + 0.05 * (ar - 1),
     regen: 0.1 + 0.12 * (v - 1),
     damageTakenMult: (hero.id === 'bum' ? 0.88 : 1) * (1 - 0.01 * (res - 1)),
@@ -254,6 +254,34 @@ export function deriveStats(
     aura: null,
     periodicStrike: null,
     periodicNova: null,
+    iskraDoubleShotChance: 0,
+    iskraEmpoweredShotEvery: 0,
+    iskraEmpoweredShotSpeedMult: 1.5,
+    iskraEmpoweredShotDamageMult: 1.5,
+    iskraCritExplosion: false,
+    iskraCritExplosionFrac: 0,
+    iskraCritExplosionRadius: 0,
+    iskraFullHpBonusChance: 0,
+    iskraFullHpBonusPct: 0,
+    bombAttackRangeMult: 1,
+    bumMineInterval: 0,
+    bumMineDamageMult: 1.5,
+    bumMineTriggerRadius: 75,
+    bumMineBlastRadius: 150,
+    bumCarUnlocked: false,
+    bumCarCooldown: 10,
+    vyugaFrostSlowAmp: false,
+    vyugaBlizzard: false,
+    vyugaBlizzardRadius: 500,
+    vyugaBlizzardDamage: 10,
+    vyugaBlizzardSlowBonus: 0.1,
+    vyugaFreeze: false,
+    klykMarkInterval: 0,
+    klykMaxMarks: 0,
+    molfarDistanceMaxMult: hero.id === 'molfar' ? 2 : 1,
+    molfarStormCloudInterval: 0,
+    molfarStormCloudAttacks: 0,
+    molfarStormCloudFollow: false,
     bombRadiusMult: 1,
     bombDoubleBlast: false,
     pickupHeal: 0,
@@ -296,14 +324,11 @@ export function deriveStats(
   if (v >= 6) {
     stats.damageTakenMult *= 0.85;
   }
-  if (ar >= 10) {
-    stats.abilityMult *= 1.25;
-  }
 
   // ── Уникальные пороги для каждого героя ────────────────────────────────────
   switch (hero.id) {
     case 'iskra': {
-      // Сила — звёздные болты
+      // Сила — звёздные болты: пробитие, доп. пуля, затем урон/скорострельность/крит
       if (p >= 3) {
         stats.pierce += 1;
         stats.knockbackMult *= 1.8;
@@ -314,8 +339,9 @@ export function deriveStats(
         stats.critChance += 0.08;
       }
       if (p >= 10) {
-        stats.damageMult *= 1.25;
-        stats.splash = { radius: 62, frac: 0.35 };
+        stats.damageMult *= 1.15;
+        stats.attackSpeedMult *= 1.25;
+        stats.critChance += 0.12;
       }
       // Ловкость — запасной рывок и круговой залп болтов (на 10 — 16 болтов и неуязвимость)
       if (a >= 3) stats.dashCharges += 1;
@@ -327,17 +353,16 @@ export function deriveStats(
       // Живучесть — солнечная аура
       if (v >= 6) stats.aura = { radius: 95, dps: 16, element: 'fire', color: '#ff8a4c' };
       if (v >= 10) stats.phoenix = true;
-      // Магия — звёздопад и сверхновая
-      if (ar >= 3) {
-        stats.pickupRadius *= 1.6;
-        stats.xpMult += 0.2;
-        stats.pickupHeal += 1;
-      }
+      // Магия — двойной выстрел, взрывающиеся криты и добивание полных целей
+      if (ar >= 3) stats.iskraDoubleShotChance = 0.25;
       if (ar >= 6) {
-        stats.periodicStrike = { interval: 4.5, radius: 85, damage: 18, element: 'fire', count: 2, color: '#ffb347', kind: 'stars' };
+        stats.iskraEmpoweredShotEvery = 5;
+        stats.iskraEmpoweredShotSpeedMult = 1.5;
+        stats.iskraEmpoweredShotDamageMult = 1.5;
       }
       if (ar >= 10) {
-        stats.periodicNova = { interval: 9, radius: 420, damage: 46, element: 'fire', color: '#ff8a3d', kind: 'fire' };
+        stats.iskraFullHpBonusChance = 0.3;
+        stats.iskraFullHpBonusPct = 0.05;
       }
       // Стихия — игрок сам выбирает стихийные части оружия на порогах 3/6/10
       if (el >= 3 && infusionChoices[3]) addInfusion(infusionChoices[3]);
@@ -379,17 +404,20 @@ export function deriveStats(
       if (a >= 10) stats.dashBombCount = 3;
       if (v >= 6) stats.aura = { radius: 100, dps: 18, element: 'fire', color: '#ff9f43' };
       if (v >= 10) stats.phoenix = true;
+      // Магия — дальность/радиус бомб, мина и машина вместо рывка
       if (ar >= 3) {
-        stats.pickupRadius *= 1.5;
-        stats.xpMult += 0.15;
-        stats.pickupHeal += 2;
-        maxHpMult *= 1.1;
+        stats.bombRadiusMult *= 1.1;
+        stats.bombAttackRangeMult *= 1.1;
       }
       if (ar >= 6) {
-        stats.periodicStrike = { interval: 4.5, radius: 100, damage: 24, element: 'fire', count: 1, color: '#ff9f2e', kind: 'mortar' };
+        stats.bumMineInterval = 3;
+        stats.bumMineDamageMult = 1.5;
+        stats.bumMineTriggerRadius = 75;
+        stats.bumMineBlastRadius = 150;
       }
       if (ar >= 10) {
-        stats.periodicNova = { interval: 9, radius: 420, damage: 52, element: 'fire', color: '#ff8a3d', kind: 'fire' };
+        stats.bumCarUnlocked = true;
+        stats.bumCarCooldown = 10;
       }
       // Стихия — игрок сам выбирает стихийные части бомб на порогах 3/6/10
       if (el >= 3 && infusionChoices[3]) addInfusion(infusionChoices[3]);
@@ -433,36 +461,15 @@ export function deriveStats(
       if (a >= 10) stats.dashIcicleCount = 5;
       if (v >= 6) stats.aura = { radius: 95, dps: 14, element: 'frost', color: '#8fe0ff', slowFactor: 0.8, slowDuration: 0.8 };
       if (v >= 10) stats.phoenix = true;
-      if (ar >= 3) {
-        stats.pickupRadius *= 1.7;
-        stats.xpMult += 0.25;
-        stats.abilityMult *= 1.08;
-      }
+      // Магия — ледяной урон по замедленным, метель и заморозка в ледышку
+      if (ar >= 3) stats.vyugaFrostSlowAmp = true;
       if (ar >= 6) {
-        stats.periodicStrike = {
-          interval: 4.5,
-          radius: 95,
-          damage: 20,
-          element: 'frost',
-          count: 1,
-          color: '#9fe9ff',
-          kind: 'comet',
-          slowFactor: 0.6,
-          slowDuration: 1.8,
-        };
+        stats.vyugaBlizzard = true;
+        stats.vyugaBlizzardRadius = 500;
+        stats.vyugaBlizzardDamage = 10;
+        stats.vyugaBlizzardSlowBonus = 0.1;
       }
-      if (ar >= 10) {
-        stats.periodicNova = {
-          interval: 9,
-          radius: 430,
-          damage: 44,
-          element: 'frost',
-          color: '#9fe9ff',
-          kind: 'frost',
-          slowFactor: 0.5,
-          slowDuration: 2.2,
-        };
-      }
+      if (ar >= 10) stats.vyugaFreeze = true;
       // Стихия — усиление стужи и морозные волны (без урона)
       if (el >= 3) {
         stats.slowPower += 0.12;
@@ -509,33 +516,15 @@ export function deriveStats(
       if (a >= 10) stats.dashSlashEmpowered = true;
       if (v >= 6) stats.aura = { radius: 95, dps: 16, element: 'poison', color: '#b9ef5a' };
       if (v >= 10) stats.phoenix = true;
-      if (ar >= 3) {
-        stats.pickupRadius *= 1.4;
-        stats.xpMult += 0.1;
-        stats.pickupHeal += 1;
-        stats.moveSpeed *= 1.1;
-      }
+      // Магия — дальность атаки и метки с теневыми копиями на рывке
+      if (ar >= 3) stats.meleeRangeMult *= 1.3;
       if (ar >= 6) {
-        stats.periodicNova = {
-          interval: 5,
-          radius: 160,
-          damage: 20,
-          element: 'physical',
-          color: '#ff8fa3',
-          kind: 'howl',
-          stunDuration: 0.6,
-        };
+        stats.klykMarkInterval = 3;
+        stats.klykMaxMarks = 1;
       }
       if (ar >= 10) {
-        stats.periodicNova = {
-          interval: 9,
-          radius: 380,
-          damage: 50,
-          element: 'poison',
-          color: '#ff6b8a',
-          kind: 'blood_moon',
-          stunDuration: 0.9,
-        };
+        stats.klykMarkInterval = 1;
+        stats.klykMaxMarks = 3;
       }
       // Стихия — игрок сам выбирает стихийные части серпа на порогах 3/6/10
       if (el >= 3 && infusionChoices[3]) addInfusion(infusionChoices[3]);
@@ -579,25 +568,15 @@ export function deriveStats(
       if (a >= 10) stats.dashTalismanEchoes = 9;
       if (v >= 6) stats.aura = { radius: 95, dps: 16, element: 'storm', color: '#ffe27a' };
       if (v >= 10) stats.phoenix = true;
-      if (ar >= 3) {
-        stats.pickupRadius *= 1.6;
-        stats.xpMult += 0.2;
-        stats.pickupHeal += 1;
-        stats.abilityMult *= 1.08;
-      }
+      // Магия — дальний урон, грозовые тучи и их усиление
+      if (ar >= 3) stats.molfarDistanceMaxMult *= 1.75;
       if (ar >= 6) {
-        stats.periodicStrike = { interval: 4.5, radius: 95, damage: 24, element: 'storm', count: 1, color: '#ffe27a', kind: 'meteor' };
+        stats.molfarStormCloudInterval = 5;
+        stats.molfarStormCloudAttacks = 3;
       }
       if (ar >= 10) {
-        stats.periodicNova = {
-          interval: 9,
-          radius: 430,
-          damage: 48,
-          element: 'storm',
-          color: '#ffe27a',
-          kind: 'storm',
-          stunDuration: 0.25,
-        };
+        stats.molfarStormCloudAttacks = 5;
+        stats.molfarStormCloudFollow = true;
       }
       // Стихия — усиление шока и громовые ловушки (без урона)
       if (el >= 3) {
@@ -623,7 +602,7 @@ export function deriveStats(
     }
   }
 
-  // ── Артефакты (25 уникальных предметов) ───────────────────────────────────
+  // ── Артефакты (26 уникальных предметов) ───────────────────────────────────
   if (hasArt('ember')) stats.elementMult.fire += 0.3 * artifactPower;
   if (hasArt('frost_vein')) stats.elementMult.frost += 0.3 * artifactPower;
   if (hasArt('lightning_rod')) stats.elementMult.storm += 0.3 * artifactPower;
@@ -652,6 +631,9 @@ export function deriveStats(
   if (hasArt('wanderer_magnet')) {
     stats.pickupRadius *= 1 + 0.25 * artifactPower;
     stats.pickupHeal += 1;
+  }
+  if (hasArt('experience_book')) {
+    stats.xpMult *= 1 + 0.25 * artifactPower;
   }
   if (hasArt('mirror_shield')) {
     stats.elementResist += 0.12 * artifactPower;

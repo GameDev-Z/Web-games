@@ -426,15 +426,15 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     await expect(page.locator('.hero-abilities-card').first()).toContainText('Искра стихии');
     await expect(page.locator('.hero-abilities-card').nth(1)).toContainText('Фитиль стихии');
     await expect(page.locator('.hero-abilities-card').nth(2)).toContainText('Морозная завеса');
-    await expect(page.locator('.hero-abilities-card').nth(3)).toContainText('Лунный вой');
+    await expect(page.locator('.hero-abilities-card').nth(3)).toContainText('Кровавая метка');
     await expect(page.locator('.hero-abilities-card').nth(3)).not.toContainText('Метеор');
-    await expect(page.locator('.hero-abilities-card').nth(4)).toContainText('Метеор');
+    await expect(page.locator('.hero-abilities-card').nth(4)).toContainText('Грозовая туча');
     // Галерея артефактов: ровно 20 уникальных карточек
-    await expect(page.locator('.artifact-gallery .artifact-card')).toHaveCount(25);
+    await expect(page.locator('.artifact-gallery .artifact-card')).toHaveCount(26);
     const artifactNames = await page.locator('.artifact-gallery .artifact-card strong').allTextContents();
-    expect(artifactNames).toHaveLength(25);
-    expect(new Set(artifactNames).size).toBe(25);
-    await expect(page.locator('.screen--howto')).toContainText('25 артефактов');
+    expect(artifactNames).toHaveLength(26);
+    expect(new Set(artifactNames).size).toBe(26);
+    await expect(page.locator('.screen--howto')).toContainText('26 артефактов');
     await expect(page.locator('.screen--howto')).toContainText('Пробел');
     await expect(page.locator('.screen--howto')).toContainText('Бесконечный режим');
     await page.locator('.screen--howto .page-topbar [data-action="back"]').click();
@@ -1177,15 +1177,11 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(initial.chips.map((c) => c.id).sort()).toEqual([
       'artifact:flame_heart',
       'artifact:frost_beads',
-      'iskra:arcana:10',
-      'iskra:arcana:6',
       'iskra:luck:3',
       'iskra:resilience:3',
     ]);
     expect(new Set(initial.chips.map((c) => c.id)).size).toBe(initial.chips.length);
     expect(initial.indicators).toHaveLength(initial.chips.length);
-    expect(initial.indicators.find((i) => i.id === 'iskra:arcana:6')?.name).toBe('Звездопад');
-    expect(initial.indicators.find((i) => i.id === 'iskra:arcana:10')?.name).toBe('Сверхновая');
     expect(initial.indicators.find((i) => i.id === 'iskra:resilience:3')?.name).toBe('Искровой щит');
     expect(initial.indicators.find((i) => i.id === 'artifact:flame_heart')?.name).toBe('Пламенное сердце');
     expect(initial.chips.every((c) => c.title.length > 0)).toBe(true);
@@ -1221,9 +1217,6 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(Number.parseFloat(shield?.text ?? '0')).toBeGreaterThan(0);
     expect(shield?.dashOffset).not.toBe('');
     expect(Number.parseFloat(shield?.dashOffset || '0')).toBeGreaterThan(0);
-    const strike = cooling.chips.find((c) => c.id === 'iskra:arcana:6');
-    expect(strike).toBeDefined();
-    expect(strike?.title).toContain('Звездопад');
 
     // Таймеры тикают вниз
     await page.waitForTimeout(600);
@@ -2456,7 +2449,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     }
   });
 
-  test('Мольфар: пассивка усиливает урон с расстоянием до +150% на 1000, базовая атака снижена до 8', async ({ page }) => {
+  test('Мольфар: пассивка усиливает урон с расстоянием от 0 в упор до максимума на 800, базовая атака снижена до 8', async ({ page }) => {
     await page.evaluate(() => window.__app.startRun('molfar', 'story'));
     await page.waitForTimeout(150);
     const res = await page.evaluate(() => {
@@ -2468,7 +2461,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       g.player.attackTimer = 9999;
       g.player.invuln = 9999;
       g.debugApplyBuild({ power: 1, agility: 1, vitality: 1, arcana: 1, element: 1, resilience: 1, luck: 1 });
-      const distances = [0, 250, 500, 1000, 1200];
+      const distances = [0, 250, 500, 800, 1200];
       const results: Array<{ dist: number; dealt: number }> = [];
       for (const dist of distances) {
         const target = g.debugSpawnTarget(dist, 0, 50000);
@@ -2485,14 +2478,14 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     });
     expect(res.attackDamage).toBe(8);
     expect(res.critChance).toBe(0);
-    expect(res.results.map((r) => r.dist)).toEqual([0, 250, 500, 1000, 1200]);
+    expect(res.results.map((r) => r.dist)).toEqual([0, 250, 500, 800, 1200]);
     const base = 100 * res.elementMult;
-    expect(res.results[0].dealt).toBeCloseTo(base, 1);
-    expect(res.results[1].dealt).toBeCloseTo(base * (1 + 0.375), 1);
-    expect(res.results[2].dealt).toBeCloseTo(base * (1 + 0.75), 1);
-    expect(res.results[3].dealt).toBeCloseTo(base * 2.5, 1);
-    // На дистанции больше 1000 бонус не растёт (верхний предел +150%)
-    expect(res.results[4].dealt).toBeCloseTo(base * 2.5, 1);
+    expect(res.results[0].dealt).toBeCloseTo(0, 1);
+    expect(res.results[1].dealt).toBeCloseTo(base * 0.625, 1);
+    expect(res.results[2].dealt).toBeCloseTo(base * 1.25, 1);
+    expect(res.results[3].dealt).toBeCloseTo(base * 2, 1);
+    // На дистанции больше 800 бонус не растёт (верхний предел 200%)
+    expect(res.results[4].dealt).toBeCloseTo(base * 2, 1);
   });
 
   test('Клык: Двойной серп (Сила 6) рисует две дуги разного радиуса в одном направлении и бьёт обеими', async ({ page }) => {

@@ -36,6 +36,9 @@ export const BOSS_BASE_HP = 2300;
 export const ENDLESS_BOSS_INTERVAL = 125; // каждые 5 волн
 /** Минибоссы приходят каждые 4 минуты и роняют артефакт */
 export const MINIBOSS_INTERVAL = 240;
+/** Пассивка Искры: каждые 50 выстрелов +1% критического урона */
+export const ISKRA_CRIT_SHOTS_STEP = 50;
+export const ISKRA_CRIT_DAMAGE_BONUS = 0.01;
 
 /** Ночная палитра и обводка */
 export const COLORS = {

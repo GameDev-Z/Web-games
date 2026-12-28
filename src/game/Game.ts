@@ -3,6 +3,8 @@ import {
   ARENA_CY,
   ATTR_MAX,
   COLORS,
+  ISKRA_CRIT_DAMAGE_BONUS,
+  ISKRA_CRIT_SHOTS_STEP,
   ELEMENT_IDS,
   ELEMENTS,
   ENDLESS_BOSS_INTERVAL,
@@ -47,6 +49,10 @@ import type {
   AnyEnemyKind,
   AttrId,
   BossSpawnPayload,
+  BumCar,
+  BumMine,
+  KlykShadow,
+  StormCloud,
   CooldownIndicator,
   DelayedBlast,
   DerivedStats,
@@ -105,9 +111,6 @@ const INFUSION_DAMAGE_FRACTION = 0.3;
 const DASH_DURATION = 0.17;
 /** Базовая дистанция рывка увеличена в 1,5 раза относительно прежних 3.5 */
 const DASH_SPEED_MULT = 3.5 * 1.5;
-const ISKRA_RING_SHOT_INTERVAL = 0.05;
-const ISKRA_CRIT_SHOTS_STEP = 50;
-const ISKRA_CRIT_DAMAGE_BONUS = 0.01;
 const BUM_DASH_TRIANGLE_RADIUS = 95;
 const BUM_DASH_BOMB_DURATION = 2.0;
 const BUM_DASH_BOMB_RADIUS_MULT = 1.5;
@@ -128,8 +131,7 @@ const MOLFAR_ECHO_INTERVAL = 0.05;
 const MOLFAR_ECHO_DAMAGE_FRAC = 0.33;
 const MOLFAR_ECHO_SPREAD = 85;
 const MOLFAR_ECHO_RADIUS = 60;
-const MOLFAR_DISTANCE_DAMAGE_BONUS = 1.5;
-const MOLFAR_DISTANCE_DAMAGE_RANGE = 1000;
+const MOLFAR_DISTANCE_DAMAGE_RANGE = 800;
 
 interface RingShotQueue {
   timer: number;
@@ -190,6 +192,8 @@ export interface DamageOptions {
   size?: number;
   fromX?: number;
   fromY?: number;
+  /** Фиксированный урон без стихийных множителей иresist-ов (например, ледяной плен босса) */
+  fixedDamage?: boolean;
 }
 
 /**
@@ -261,6 +265,16 @@ export class Game {
   pickups: Pickup[] = [];
   hazards: Hazard[] = [];
   blasts: DelayedBlast[] = [];
+  /** Мины Бума (Магия 6) */
+  bumMines: BumMine[] = [];
+  /** Машина Бума (Магия 10) */
+  car: BumCar | null = null;
+  /** Грозовые тучи Мольфара (Магия 6/10) */
+  stormClouds: StormCloud[] = [];
+  /** Метки Клыка (Магия 6/10): id врагов в порядке появления */
+  klykMarks: number[] = [];
+  /** Теневые копии Клыка */
+  klykShadows: KlykShadow[] = [];
 
   // ── Внутреннее состояние ───────────────────────────────────────────────────
   protected nextId = 1;
@@ -456,6 +470,11 @@ export class Game {
     this.pickups = [];
     this.hazards = [];
     this.blasts = [];
+    this.bumMines = [];
+    this.car = null;
+    this.stormClouds = [];
+    this.klykMarks = [];
+    this.klykShadows = [];
     this.bonePiles = [];
     this.ringShotQueues = [];
     this.klykDashLines = [];
@@ -524,6 +543,13 @@ export class Game {
       coldShieldHp: 0,
       hasteUntil: 0,
       hasteFactor: 1,
+      bumMineTimer: 3,
+      bumCarReadyAt: 0,
+      blizzardTimer: 1,
+      klykMarkTimer: 3,
+      molfarCloudTimer: 5,
+      knockVx: 0,
+      knockVy: 0,
       damageSources: [],
     };
 
@@ -596,6 +622,12 @@ export class Game {
     p.dashCharges = Math.min(p.dashCharges, p.maxDashCharges);
 
     const newly = getNewlyUnlockedAbilities(this.hero.id, attr, oldValue, oldValue + 1);
+    if (attr === 'arcana' && newly.length > 0) {
+      if (nextStats.bumMineInterval > 0) p.bumMineTimer = nextStats.bumMineInterval;
+      if (nextStats.klykMarkInterval > 0) p.klykMarkTimer = nextStats.klykMarkInterval;
+      if (nextStats.molfarStormCloudInterval > 0) p.molfarCloudTimer = nextStats.molfarStormCloudInterval;
+      if (nextStats.vyugaBlizzard) p.blizzardTimer = 1;
+    }
     for (const ability of newly) {
       if (prevAbilities.has(ability.id)) continue;
       // Физические герои на порогах Стихии выбирают стихийную часть оружия в отдельном окне
@@ -723,10 +755,14 @@ export class Game {
     this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - dt * 2.2);
 
     this.updateDirector(dt);
+    this.updateBumCar(dt);
     this.updatePlayer(dt);
     this.updateDashEffects(dt);
     this.updateKlykDashLines(dt);
+    this.updateBumMines(dt);
+    this.updateKlykShadows(dt);
     this.updateAbilities(dt);
+    this.updateStormClouds(dt);
     this.updateSupport(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
@@ -787,14 +823,28 @@ export class Game {
     const stunned = this.time < p.stunUntil;
     const axis = stunned ? { x: 0, y: 0 } : this.input.getAxis();
     const isMoving = Math.hypot(axis.x, axis.y) > 0.08;
-    p.moving = isMoving && p.dashTime <= 0 && !stunned;
+    let inCar = !!(this.car && this.car.driverInside);
+    p.moving = (isMoving || inCar) && p.dashTime <= 0 && !stunned;
 
-    // Рывок (во время оцепенения от паутины недоступен)
-    if (this.input.consumePress('Space') && !stunned && p.dashCharges > 0 && p.dashTime <= 0 && p.hp > 0) {
-      this.startDash(axis.x, axis.y);
+    // Рывок: в машине Бума повторное нажатие высаживает героя
+    if (this.input.consumePress('Space') && p.hp > 0) {
+      if (inCar) {
+        this.exitBumCar();
+        inCar = false;
+      } else if (!stunned && p.dashCharges > 0 && p.dashTime <= 0) {
+        if (hero.id === 'bum' && stats.bumCarUnlocked && this.car === null && this.time >= p.bumCarReadyAt) {
+          this.startBumCar(axis.x, axis.y);
+          inCar = true;
+        } else {
+          this.startDash(axis.x, axis.y);
+        }
+      }
     }
 
-    if (p.dashTime > 0) {
+    if (inCar) {
+      // Машина везёт героя; обычное движение отключено
+      p.dashTime = 0;
+    } else if (p.dashTime > 0) {
       const dashStep = Math.min(dt, p.dashTime);
       p.dashTime = Math.max(0, p.dashTime - dt);
       const dashSpeed = this.currentDashSpeed();
@@ -839,6 +889,20 @@ export class Game {
       }
     }
     this.dustTimer -= dt;
+    // Отбрасывание героя (например, взрывом мины Бума)
+    if (Math.hypot(p.knockVx, p.knockVy) > 1) {
+      p.x += p.knockVx * dt;
+      p.y += p.knockVy * dt;
+      const pkd = Math.exp(-8 * dt);
+      p.knockVx *= pkd;
+      p.knockVy *= pkd;
+      if (inCar && this.car) {
+        this.car.x = clamp(p.x, PLAY_MIN_X, PLAY_MAX_X);
+        this.car.y = clamp(p.y, PLAY_MIN_Y, PLAY_MAX_Y);
+        p.x = this.car.x;
+        p.y = this.car.y;
+      }
+    }
     p.x = clamp(p.x, PLAY_MIN_X, PLAY_MAX_X);
     p.y = clamp(p.y, PLAY_MIN_Y, PLAY_MAX_Y);
 
@@ -883,7 +947,7 @@ export class Game {
       case 'chain':
         return this.hero.chainRange ?? 520;
       case 'bomb':
-        return 640;
+        return 640 * this.stats.bombAttackRangeMult;
       case 'slash':
         return 420;
       default:
@@ -902,6 +966,15 @@ export class Game {
     const p = this.player;
     const hero = this.hero;
     const stats = this.stats;
+    // Бум (Магия 10): готовый рывок заменяется поездкой на машине
+    if (hero.id === 'bum' && this.car && this.car.driverInside) {
+      this.exitBumCar();
+      return;
+    }
+    if (hero.id === 'bum' && stats.bumCarUnlocked && this.car === null && this.time >= p.bumCarReadyAt) {
+      this.startBumCar(axisX, axisY);
+      return;
+    }
     let dx = axisX;
     let dy = axisY;
     if (Math.hypot(dx, dy) < 0.1) {
@@ -943,14 +1016,20 @@ export class Game {
       p.invuln = Math.max(p.invuln, 0.95);
     }
 
+    // Клык (Магия 6/10): рывок призывает теневые копии к отмеченным врагам
+    if (hero.id === 'klyk') this.consumeKlykMarksOnDash();
+
     // ── Способности Ловкости ────────────────────────────────────────────────
     // Искра: 8 (на 10 — 16) последовательных болтов по кругу
     if (hero.id === 'iskra' && stats.dashRingShots > 0) {
+      const total = stats.dashRingShots;
+      // Все снаряды кругового залпа укладываются в интервал между двумя выстрелами Искры
+      const interval = this.currentAttackInterval() / total;
       this.ringShotQueues.push({
         timer: 0,
-        interval: ISKRA_RING_SHOT_INTERVAL,
+        interval,
         fired: 0,
-        total: stats.dashRingShots,
+        total,
         startAngle: dirAngle,
       });
       this.fx.ring(startX, startY, 64, 0.32, '#ffd15c', 4);
@@ -1032,6 +1111,19 @@ export class Game {
     return base + Math.floor(this.player.shotsFired / ISKRA_CRIT_SHOTS_STEP) * ISKRA_CRIT_DAMAGE_BONUS;
   }
 
+  /** Данные для HUD-счётчика бонусного критического урона Искры. */
+  getIskraCritCounter(): { bonusPercent: number; shotsIntoStep: number; shotsPerStep: number; progress: number } {
+    const shots = this.player?.shotsFired ?? 0;
+    const steps = Math.floor(shots / ISKRA_CRIT_SHOTS_STEP);
+    const into = shots % ISKRA_CRIT_SHOTS_STEP;
+    return {
+      bonusPercent: Math.round(steps * ISKRA_CRIT_DAMAGE_BONUS * 100),
+      shotsIntoStep: into,
+      shotsPerStep: ISKRA_CRIT_SHOTS_STEP,
+      progress: into / ISKRA_CRIT_SHOTS_STEP,
+    };
+  }
+
   private spawnIskraBolt(angle: number, baseDamage: number): void {
     const p = this.player;
     const hero = this.hero;
@@ -1039,19 +1131,24 @@ export class Game {
     const crit = this.rng.chance(stats.critChance);
     const critMult = this.currentCritMult();
     this.player.shotsFired++;
+    const empowered =
+      stats.iskraEmpoweredShotEvery > 0 && this.player.shotsFired % stats.iskraEmpoweredShotEvery === 0;
+    const speed = (hero.projectileSpeed ?? 640) * (empowered ? stats.iskraEmpoweredShotSpeedMult : 1);
+    const damageMult = empowered ? stats.iskraEmpoweredShotDamageMult : 1;
     this.spawnPlayerProjectile({
       kind: 'bolt',
       x: p.x + Math.cos(angle) * 24,
       y: p.y + Math.sin(angle) * 24 - 4,
-      vx: Math.cos(angle) * (hero.projectileSpeed ?? 640),
-      vy: Math.sin(angle) * (hero.projectileSpeed ?? 640),
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
       radius: 8,
-      damage: baseDamage * (crit ? critMult : 1),
+      damage: baseDamage * damageMult * (crit ? critMult : 1),
       crit,
-      pierce: stats.pierce,
+      empowered,
+      pierce: empowered ? Number.POSITIVE_INFINITY : stats.pierce,
       knockback: 95 * stats.knockbackMult,
       splashOnHit: stats.splash !== null,
-      color: crit ? '#fff1a8' : '#ffd15c',
+      color: empowered ? '#fff6c9' : crit ? '#fff1a8' : '#ffd15c',
       life: 1.15,
       fromHero: true,
       source: 'weapon',
@@ -1419,6 +1516,88 @@ export class Game {
     return rate;
   }
 
+  /** Текущий интервал между двумя выстрелами героя с учётом скорострельности. */
+  private currentAttackInterval(): number {
+    return Math.max(0.1, this.hero.attackInterval / Math.max(0.25, this.attackRate()));
+  }
+
+  /** Полная атака Клыка по конусу: используется обычной атакой и теневыми копиями. */
+  private performKlykSlashAttack(originX: number, originY: number, angle: number, color: string, shake = 2.2): number {
+    const hero = this.hero;
+    const stats = this.stats;
+    const baseDamage = hero.attackDamage * stats.damageMult;
+    const critMult = this.currentCritMult();
+    const weaponInfusions = stats.weaponInfusions;
+    const arcs = 1 + stats.extraProjectiles;
+    const range = this.klykMeleeRange();
+    const arc = clampConeArc((hero.meleeArc ?? 2.0) * stats.meleeArcMult);
+    let totalDealt = 0;
+    // Все дуги идут в одном направлении, но с разным радиусом:
+    // основная — полный радиус атаки, каждая следующая — на 22% меньше.
+    for (let i = 0; i < arcs; i++) {
+      const radius = range * Math.max(0.45, 1 - i * 0.22);
+      const crit = this.rng.chance(stats.critChance);
+      const hitDamage = baseDamage * (crit ? critMult : 1);
+      this.fx.slash(originX, originY - 6, angle, radius, arc, color, 1, 0.24);
+      for (const enemy of this.enemies) {
+        if (enemy.hp <= 0) continue;
+        const d = Math.hypot(enemy.x - originX, enemy.y - originY);
+        if (d > radius + enemy.radius) continue;
+        const a = Math.atan2(enemy.y - originY, enemy.x - originX);
+        if (Math.abs(angleDiff(angle, a)) > arc / 2 && d > enemy.radius) continue;
+        totalDealt += this.damageEnemy(enemy, hitDamage, originX, originY, {
+          source: 'weapon',
+          element: hero.element,
+          infusions: weaponInfusions,
+          crit,
+          knockback: 150 * stats.knockbackMult,
+          allowSplash: stats.splash !== null,
+          splashOnHit: stats.splash !== null,
+        });
+      }
+      if (stats.slashWave) {
+        const startDist = 20 + i * 14;
+        this.spawnPlayerProjectile({
+          kind: 'crescent',
+          x: originX + Math.cos(angle) * startDist,
+          y: originY + Math.sin(angle) * startDist - 4,
+          vx: Math.cos(angle) * 520,
+          vy: Math.sin(angle) * 520,
+          radius: 15,
+          damage: baseDamage * 0.45,
+          pierce: 2,
+          knockback: 60 * stats.knockbackMult,
+          color: '#b9ef5a',
+          life: 0.62,
+          fromHero: true,
+          source: 'bladestorm',
+          element: hero.element,
+          infusions: weaponInfusions,
+        });
+      }
+    }
+    if (shake > 0) this.addShake(shake, 0.1);
+    return totalDealt;
+  }
+
+  private triggerStormHorseshoe(originX: number, originY: number, baseDamage: number): void {
+    const targets = this.getNearestEnemies(originX, originY, 3, 560);
+    let lx = originX;
+    let ly = originY - 8;
+    for (const enemy of targets) {
+      this.fx.lightning(lx, ly, enemy.x, enemy.y - 6, '#ffe27a', 5, 0.2);
+      this.damageEnemy(enemy, baseDamage * 0.55 * this.artifactPower, lx, ly, {
+        source: 'ability',
+        element: 'storm',
+        knockback: 20,
+        color: '#ffe27a',
+      });
+      lx = enemy.x;
+      ly = enemy.y - 6;
+    }
+    if (targets.length > 0) this.fx.ring(originX, originY, 70, 0.28, '#ffe27a', 4);
+  }
+
   private performAttack(target: Enemy | null): void {
     const p = this.player;
     const hero = this.hero;
@@ -1434,7 +1613,8 @@ export class Game {
 
     switch (hero.attackType) {
       case 'bolt': {
-        const count = 1 + stats.extraProjectiles;
+        let count = 1 + stats.extraProjectiles;
+        if (stats.iskraDoubleShotChance > 0 && this.rng.chance(stats.iskraDoubleShotChance)) count += 1;
         for (let i = 0; i < count; i++) {
           const angle = targetAngle + (count > 1 ? (i - (count - 1) / 2) * 0.12 : 0);
           this.spawnIskraBolt(angle, baseDamage);
@@ -1502,8 +1682,8 @@ export class Game {
         for (let i = 0; i < count; i++) {
           const tgt = nearest[i] ?? nearest[0];
           if (!tgt && i > 0) break;
-          let tx = tgt ? tgt.x : p.x + Math.cos(targetAngle) * 240;
-          let ty = tgt ? tgt.y : p.y + Math.sin(targetAngle) * 240;
+          let tx = tgt ? tgt.x : p.x + Math.cos(targetAngle) * 240 * stats.bombAttackRangeMult;
+          let ty = tgt ? tgt.y : p.y + Math.sin(targetAngle) * 240 * stats.bombAttackRangeMult;
           if (i > 0 && nearest.length <= 1) {
             const off = this.rng.angle();
             tx += Math.cos(off) * 64;
@@ -1517,62 +1697,14 @@ export class Game {
         break;
       }
       case 'slash': {
-        const arcs = 1 + stats.extraProjectiles;
-        const range = this.klykMeleeRange();
-        const arc = clampConeArc((hero.meleeArc ?? 2.0) * stats.meleeArcMult);
-        let totalDealt = 0;
-        // Все дуги идут в одном направлении, но с разным радиусом:
-        // основная — полный радиус атаки, каждая следующая — на 22% меньше.
-        for (let i = 0; i < arcs; i++) {
-          const radius = range * Math.max(0.45, 1 - i * 0.22);
-          const crit = this.rng.chance(stats.critChance);
-          const hitDamage = baseDamage * (crit ? critMult : 1);
-          this.fx.slash(p.x, p.y - 6, targetAngle, radius, arc, hero.colors.secondary, 1, 0.24);
-          for (const enemy of this.enemies) {
-            if (enemy.hp <= 0) continue;
-            const d = Math.hypot(enemy.x - p.x, enemy.y - p.y);
-            if (d > radius + enemy.radius) continue;
-            const a = Math.atan2(enemy.y - p.y, enemy.x - p.x);
-            if (Math.abs(angleDiff(targetAngle, a)) > arc / 2 && d > enemy.radius) continue;
-            totalDealt += this.damageEnemy(enemy, hitDamage, p.x, p.y, {
-              source: 'weapon',
-              element: hero.element,
-              infusions: weaponInfusions,
-              crit,
-              knockback: 150 * stats.knockbackMult,
-              allowSplash: stats.splash !== null,
-              splashOnHit: stats.splash !== null,
-            });
-          }
-          if (stats.slashWave) {
-            const startDist = 20 + i * 14;
-            this.spawnPlayerProjectile({
-              kind: 'crescent',
-              x: p.x + Math.cos(targetAngle) * startDist,
-              y: p.y + Math.sin(targetAngle) * startDist - 4,
-              vx: Math.cos(targetAngle) * 520,
-              vy: Math.sin(targetAngle) * 520,
-              radius: 15,
-              damage: baseDamage * 0.45,
-              pierce: 2,
-              knockback: 60 * stats.knockbackMult,
-              color: '#b9ef5a',
-              life: 0.62,
-              fromHero: true,
-              source: 'bladestorm',
-              element: hero.element,
-              infusions: weaponInfusions,
-            });
-          }
-        }
-        this.addShake(2.2, 0.1);
+        this.performKlykSlashAttack(p.x, p.y, targetAngle, hero.colors.secondary, 2.2);
         break;
       }
       case 'chain': {
         let current = this.findNearestEnemy(p.x, p.y, hero.chainRange ?? 520);
         if (!current && !target) break;
         current = current ?? target;
-        const jumps = (hero.chainJumps ?? 2) + stats.chainJumpsBonus + 1; // +1 — пассивка Мольфара
+        const jumps = (hero.chainJumps ?? 2) + stats.chainJumpsBonus + 1; // +1 — базовая пассивка Мольфара
         const falloff = hero.chainFalloff ?? 0.72;
         const hit = new Set<number>();
         const primary = current;
@@ -1626,24 +1758,10 @@ export class Game {
 
     // Артефакт «Громовая подкова»: каждая 5-я атака бьёт молнией по 3 ближайшим врагам
     if (stats.stormHorseshoe && p.attackCounter % 5 === 0) {
-      const targets = this.getNearestEnemies(p.x, p.y, 3, 560);
-      let lx = p.x;
-      let ly = p.y - 8;
-      for (const enemy of targets) {
-        this.fx.lightning(lx, ly, enemy.x, enemy.y - 6, '#ffe27a', 5, 0.2);
-        this.damageEnemy(enemy, baseDamage * 0.55 * this.artifactPower, lx, ly, {
-          source: 'ability',
-          element: 'storm',
-          knockback: 20,
-          color: '#ffe27a',
-        });
-        lx = enemy.x;
-        ly = enemy.y - 6;
-      }
-      if (targets.length > 0) this.fx.ring(p.x, p.y, 70, 0.28, '#ffe27a', 4);
+      this.triggerStormHorseshoe(p.x, p.y, baseDamage);
     }
 
-    p.attackTimer = Math.max(0.1, hero.attackInterval / Math.max(0.25, this.attackRate()));
+    p.attackTimer = this.currentAttackInterval();
   }
 
   protected spawnPlayerProjectile(opts: {
@@ -1664,6 +1782,7 @@ export class Game {
     slowDuration?: number;
     stunDuration?: number;
     splashOnHit?: boolean;
+    empowered?: boolean;
     fromHero?: boolean;
     source?: Projectile['source'];
     element?: ElementId;
@@ -1686,6 +1805,7 @@ export class Game {
       bounce: opts.bounce ?? 0,
       hitIds: new Set<number>(),
       crit: opts.crit ?? false,
+      empowered: opts.empowered,
       fromHero: opts.fromHero ?? true,
       knockback: opts.knockback ?? 0,
       slowFactor: opts.slowFactor,
@@ -1751,6 +1871,415 @@ export class Game {
 
   // ── Способности на порогах атрибутов ───────────────────────────────────────
 
+  // ── Новые способности Магии ─────────────────────────────────────────────
+
+  private placeBumMine(): void {
+    const p = this.player;
+    const stats = this.stats;
+    const mine: BumMine = {
+      id: this.nextId++,
+      x: p.x,
+      y: p.y,
+      triggerRadius: stats.bumMineTriggerRadius,
+      blastRadius: stats.bumMineBlastRadius,
+      damage: this.hero.attackDamage * stats.damageMult * stats.bumMineDamageMult,
+    };
+    this.bumMines.push(mine);
+    this.fx.ring(p.x, p.y, 20, 0.22, '#ffd15c', 3, false, 8);
+  }
+
+  private updateBumMines(_dt: number): void {
+    if (this.bumMines.length === 0) return;
+    const p = this.player;
+    const survivors: BumMine[] = [];
+    for (const mine of this.bumMines) {
+      const triggered = this.enemies.some(
+        (enemy) => enemy.hp > 0 && !enemy.intangible && Math.hypot(enemy.x - mine.x, enemy.y - mine.y) <= mine.triggerRadius,
+      );
+      if (!triggered) {
+        survivors.push(mine);
+        continue;
+      }
+      this.sfx('explosion');
+      this.addShake(5, 0.22);
+      this.fx.ring(mine.x, mine.y, mine.blastRadius, 0.42, '#ffb347', 9);
+      this.fx.ring(mine.x, mine.y, mine.blastRadius * 0.65, 0.3, '#fff4d6', 5);
+      this.fx.burst(mine.x, mine.y, 22, {
+        colors: ['#ffb347', '#ff6b6b', '#ffe27a', '#ffffff'],
+        speedMin: 80,
+        speedMax: 340,
+        sizeMin: 4,
+        sizeMax: 9,
+        lifeMin: 0.3,
+        lifeMax: 0.65,
+        shape: 'star',
+      });
+      this.aoeDamageEnemies(mine.x, mine.y, mine.blastRadius, mine.damage, {
+        source: 'ability',
+        element: 'physical',
+        color: '#ffd15c',
+        knockback: 220,
+      });
+      // Расталкиваем всех в радиусе взрыва, включая героя (без урона ему)
+      for (const enemy of this.enemies) {
+        if (enemy.hp <= 0) continue;
+        const dx = enemy.x - mine.x;
+        const dy = enemy.y - mine.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > mine.blastRadius + enemy.radius) continue;
+        const nx = dist > 0.01 ? dx / dist : 1;
+        const ny = dist > 0.01 ? dy / dist : 0;
+        const force = 420 * (1 - clamp(dist / mine.blastRadius, 0, 1) * 0.45);
+        enemy.knockVx += nx * force;
+        enemy.knockVy += ny * force;
+      }
+      const pdx = p.x - mine.x;
+      const pdy = p.y - mine.y;
+      const pdist = Math.hypot(pdx, pdy);
+      if (pdist <= mine.blastRadius + p.radius) {
+        const nx = pdist > 0.01 ? pdx / pdist : 1;
+        const ny = pdist > 0.01 ? pdy / pdist : 0;
+        p.knockVx += nx * 520;
+        p.knockVy += ny * 520;
+      }
+    }
+    this.bumMines = survivors;
+  }
+
+  private startBumCar(axisX: number, axisY: number): void {
+    const p = this.player;
+    let dx = axisX;
+    let dy = axisY;
+    if (Math.hypot(dx, dy) < 0.1) {
+      dx = Math.cos(p.aim);
+      dy = Math.sin(p.aim);
+    }
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len;
+    dy /= len;
+    this.car = {
+      id: this.nextId++,
+      x: p.x,
+      y: p.y,
+      dirX: dx,
+      dirY: dy,
+      life: 5,
+      maxLife: 5,
+      driverInside: true,
+    };
+    p.dashTime = 0;
+    p.invuln = Math.max(p.invuln, 0.2);
+    this.sfx('dash');
+    this.fx.ring(p.x, p.y, 54, 0.3, '#ffb347', 6);
+    this.fx.burst(p.x, p.y + 14, 10, {
+      colors: ['#ffb347', '#ffe27a', '#ffffff'],
+      speedMin: 40,
+      speedMax: 150,
+      sizeMin: 3,
+      sizeMax: 6,
+      lifeMin: 0.2,
+      lifeMax: 0.4,
+      shape: 'dot',
+    });
+  }
+
+  private exitBumCar(): void {
+    const car = this.car;
+    if (!car || !car.driverInside) return;
+    car.driverInside = false;
+    const p = this.player;
+    p.x = clamp(car.x, PLAY_MIN_X, PLAY_MAX_X);
+    p.y = clamp(car.y, PLAY_MIN_Y, PLAY_MAX_Y);
+    p.invuln = Math.max(p.invuln, 0.25);
+    this.fx.ring(car.x, car.y, 38, 0.25, '#ffd15c', 4);
+  }
+
+  private updateBumCar(dt: number): void {
+    const car = this.car;
+    if (!car) return;
+    const p = this.player;
+    car.life -= dt;
+    if (car.driverInside) {
+      const speed = 380;
+      car.x = clamp(car.x + car.dirX * speed * dt, PLAY_MIN_X, PLAY_MAX_X);
+      car.y = clamp(car.y + car.dirY * speed * dt, PLAY_MIN_Y, PLAY_MAX_Y);
+      p.x = car.x;
+      p.y = car.y;
+      p.dashTime = 0;
+      p.invuln = Math.max(p.invuln, 0.15);
+      p.animTime += dt;
+      if (this.rng.chance(0.35)) {
+        this.fx.burst(p.x - car.dirX * 22, p.y + 16, 1, {
+          colors: ['#7b6a5a', '#ffb347', '#ff8a3d'],
+          speedMin: 20,
+          speedMax: 70,
+          sizeMin: 3,
+          sizeMax: 6,
+          lifeMin: 0.2,
+          lifeMax: 0.4,
+          shape: 'dot',
+          radius: 4,
+        });
+      }
+    }
+    if (car.life <= 0) this.explodeBumCar();
+  }
+
+  private explodeBumCar(): void {
+    const car = this.car;
+    if (!car) return;
+    const p = this.player;
+    const stats = this.stats;
+    const hadDriver = car.driverInside;
+    this.car = null;
+    this.sfx('explosion');
+    this.addShake(14, 0.6);
+    this.screenFlash('#ff8a3d', 0.38);
+    this.fx.ring(car.x, car.y, 500, 0.85, '#ff8a3d', 18, false, 36);
+    this.fx.ring(car.x, car.y, 350, 0.65, '#ffe27a', 10, false, 26);
+    this.fx.burst(car.x, car.y, 42, {
+      colors: ['#ff8a3d', '#ffe27a', '#ff6b6b', '#ffffff'],
+      speedMin: 120,
+      speedMax: 520,
+      sizeMin: 5,
+      sizeMax: 11,
+      lifeMin: 0.45,
+      lifeMax: 0.95,
+      shape: 'star',
+    });
+    const damage = this.hero.attackDamage * stats.damageMult * 10;
+    this.aoeDamageEnemies(car.x, car.y, 500, damage, {
+      source: 'ability',
+      element: 'physical',
+      color: '#ff8a3d',
+      knockback: 280,
+    });
+    if (hadDriver) {
+      p.x = clamp(car.x, PLAY_MIN_X, PLAY_MAX_X);
+      p.y = clamp(car.y, PLAY_MIN_Y, PLAY_MAX_Y);
+      p.invuln = 0;
+      this.damagePlayer(stats.maxHp * 0.9, car.x, car.y, 'physical', `bum_car:${car.id}`, {
+        ignoreShield: true,
+        ignoreModifiers: true,
+        ignoreInvuln: true,
+      });
+    }
+    p.bumCarReadyAt = this.time + stats.bumCarCooldown;
+  }
+
+  /** Складывающееся замедление: добавляет к текущему проценту замедления ещё delta. */
+  private applyAdditiveSlowToEnemy(enemy: Enemy, delta: number, duration: number): void {
+    if (enemy.hp <= 0 || enemy.intangible) return;
+    const currentPct = this.time < enemy.slowUntil ? clamp(1 - enemy.slowFactor, 0, 0.95) : 0;
+    const nextPct = clamp(currentPct + delta, 0, 0.95);
+    this.applySlowToEnemy(enemy, 1 - nextPct, duration);
+  }
+
+  private updateVyugaFreezeState(enemy: Enemy, dt: number): void {
+    if (this.hero.id !== 'vyuga' || !this.stats.vyugaFreeze) return;
+    const isHeavy = enemy.isBoss || enemy.isMiniboss;
+    if (this.time < enemy.frozenUntil) return;
+    const isSlowed = this.time < enemy.slowUntil && enemy.slowFactor < 0.999;
+    if (!isSlowed) {
+      enemy.slowElapsed = 0;
+      return;
+    }
+    enemy.slowElapsed += dt;
+    if (enemy.slowElapsed < 3) return;
+    enemy.slowElapsed = 0;
+    if (isHeavy) {
+      const heavyDamage = 200 + enemy.maxHp * 0.02;
+      this.fx.ring(enemy.x, enemy.y, 90, 0.4, '#c9f5ff', 6, false, 12);
+      this.fx.floater(enemy.x, enemy.y - enemy.radius - 18, 'ЛЕДЯНОЙ ПЛЕН!', '#c9f5ff', 21, true);
+      this.damageEnemy(enemy, heavyDamage, this.player.x, this.player.y, {
+        source: 'ability',
+        element: 'frost',
+        color: '#8fe0ff',
+        allowSplash: false,
+        fixedDamage: true,
+      });
+      return;
+    }
+    enemy.frozenUntil = this.time + 1;
+    enemy.knockVx = 0;
+    enemy.knockVy = 0;
+    enemy.slowElapsed = 0;
+    this.fx.ring(enemy.x, enemy.y, enemy.radius * 2.4, 0.35, '#8fe0ff', 6, false, 10);
+    this.fx.burst(enemy.x, enemy.y, 12, {
+      colors: ['#8fe0ff', '#c9f5ff', '#ffffff'],
+      speedMin: 40,
+      speedMax: 160,
+      sizeMin: 3,
+      sizeMax: 6,
+      lifeMin: 0.25,
+      lifeMax: 0.5,
+      shape: 'star',
+    });
+    this.fx.floater(enemy.x, enemy.y - enemy.radius - 10, 'ЛЕДЫШКА!', '#8fe0ff', 19, true);
+  }
+
+  private placeKlykMark(): void {
+    const stats = this.stats;
+    const limit = stats.klykMaxMarks;
+    if (limit <= 0) return;
+    const alive = this.enemies.filter((enemy) => enemy.hp > 0);
+    if (alive.length === 0) return;
+    const unmarkedBefore = alive.filter((enemy) => !enemy.klykMarked);
+    let target: Enemy | null = unmarkedBefore.length > 0 ? this.rng.pick(unmarkedBefore) : null;
+    while (this.klykMarks.length >= limit) {
+      const oldest = this.klykMarks.shift();
+      if (oldest !== undefined) {
+        const oldEnemy = this.enemies.find((enemy) => enemy.id === oldest);
+        if (oldEnemy) oldEnemy.klykMarked = false;
+      }
+    }
+    if (!target) {
+      const unmarkedAfter = alive.filter((enemy) => !enemy.klykMarked);
+      target = this.rng.pick(unmarkedAfter.length > 0 ? unmarkedAfter : alive);
+    }
+    if (!target || target.klykMarked) return;
+    target.klykMarked = true;
+    this.klykMarks.push(target.id);
+    this.fx.ring(target.x, target.y, target.radius * 1.6, 0.25, '#ff3b5c', 3, false, 8);
+  }
+
+  private removeKlykMark(enemyId: number): void {
+    this.klykMarks = this.klykMarks.filter((id) => id !== enemyId);
+    const enemy = this.enemies.find((e) => e.id === enemyId);
+    if (enemy) enemy.klykMarked = false;
+  }
+
+  private performKlykShadowAttack(shadow: KlykShadow): void {
+    const enemy = this.enemies.find((e) => e.id === shadow.enemyId && e.hp > 0);
+    if (!enemy) return;
+    const p = this.player;
+    const stats = this.stats;
+    const baseDamage = this.hero.attackDamage * stats.damageMult;
+    p.attackCounter++;
+    this.fx.burst(shadow.x, shadow.y - 6, 8, {
+      colors: ['#17152f', '#ff3b5c', '#ff8fa3'],
+      speedMin: 40,
+      speedMax: 160,
+      sizeMin: 3,
+      sizeMax: 6,
+      lifeMin: 0.2,
+      lifeMax: 0.4,
+      shape: 'dot',
+    });
+    // Копия проводит полноценную атаку Клыка со всеми его бонусами:
+    // дуги замаха, криты, стихии, артефакты и пороговые эффекты.
+    this.performKlykSlashAttack(shadow.x, shadow.y, shadow.angle, '#ff3b5c', 0.8);
+    if (stats.stormHorseshoe && p.attackCounter % 5 === 0) {
+      this.triggerStormHorseshoe(shadow.x, shadow.y, baseDamage);
+    }
+  }
+
+  private consumeKlykMarksOnDash(): void {
+    const ids = [...this.klykMarks];
+    for (const enemyId of ids) {
+      const enemy = this.enemies.find((e) => e.id === enemyId && e.hp > 0);
+      this.removeKlykMark(enemyId);
+      if (!enemy) continue;
+      const angle = Math.atan2(enemy.y - this.player.y, enemy.x - this.player.x);
+      const shadow: KlykShadow = {
+        id: this.nextId++,
+        x: clamp(enemy.x - Math.cos(angle) * 42, PLAY_MIN_X, PLAY_MAX_X),
+        y: clamp(enemy.y - Math.sin(angle) * 32, PLAY_MIN_Y, PLAY_MAX_Y),
+        angle,
+        timer: 0.32,
+        maxTimer: 0.32,
+        enemyId: enemy.id,
+        attacked: true,
+      };
+      this.klykShadows.push(shadow);
+      this.performKlykShadowAttack(shadow);
+    }
+  }
+
+  private updateKlykShadows(dt: number): void {
+    // Убираем метки с погибших/исчезнувших врагов
+    if (this.klykMarks.length > 0) {
+      const aliveIds = new Set(this.enemies.filter((e) => e.hp > 0).map((e) => e.id));
+      for (const id of [...this.klykMarks]) {
+        if (!aliveIds.has(id)) {
+          const enemy = this.enemies.find((e) => e.id === id);
+          if (enemy) enemy.klykMarked = false;
+        }
+      }
+      this.klykMarks = this.klykMarks.filter((id) => aliveIds.has(id));
+    }
+    if (this.klykShadows.length === 0) return;
+    for (const shadow of this.klykShadows) shadow.timer -= dt;
+    this.klykShadows = this.klykShadows.filter((shadow) => shadow.timer > 0);
+  }
+
+  private spawnStormCloud(origin: Enemy): void {
+    const stats = this.stats;
+    this.stormClouds.push({
+      id: this.nextId++,
+      x: origin.x,
+      y: origin.y,
+      timer: 0,
+      attacksLeft: stats.molfarStormCloudAttacks,
+      follow: stats.molfarStormCloudFollow,
+      radius: 110,
+    });
+  }
+
+  private updateStormClouds(dt: number): void {
+    if (this.stormClouds.length === 0) return;
+    const survivors: StormCloud[] = [];
+    for (const cloud of this.stormClouds) {
+      let nearest: Enemy | null = null;
+      if (cloud.follow) {
+        let bestDist = Infinity;
+        for (const enemy of this.enemies) {
+          if (enemy.hp <= 0) continue;
+          const d = Math.hypot(enemy.x - cloud.x, enemy.y - cloud.y);
+          if (d < bestDist) {
+            bestDist = d;
+            nearest = enemy;
+          }
+        }
+        if (nearest) {
+          const dx = nearest.x - cloud.x;
+          const dy = nearest.y - cloud.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 0.5) {
+            const step = Math.min(d, 320 * dt);
+            cloud.x += (dx / d) * step;
+            cloud.y += (dy / d) * step;
+          }
+        }
+      }
+      cloud.timer -= dt;
+      if (cloud.timer <= 0) {
+        cloud.timer = 3;
+        const centerX = cloud.follow && nearest ? nearest.x : cloud.x;
+        const centerY = cloud.follow && nearest ? nearest.y : cloud.y;
+        const damage = this.periodicDamage(12);
+        for (let i = 0; i < 3; i++) {
+          const a = this.rng.angle();
+          const r = this.rng.range(0, 65);
+          const tx = clamp(centerX + Math.cos(a) * r, PLAY_MIN_X, PLAY_MAX_X);
+          const ty = clamp(centerY + Math.sin(a) * r, PLAY_MIN_Y, PLAY_MAX_Y);
+          this.fx.lightning(cloud.x, cloud.y - 120, tx, ty, '#ffe27a', 5, 0.22);
+          this.fx.lightning(cloud.x, cloud.y - 120, tx, ty, '#8fe9ff', 2.2, 0.16);
+          this.aoeDamageEnemies(tx, ty, 55, damage, {
+            source: 'ability',
+            element: 'storm',
+            color: '#ffe27a',
+            knockback: 20,
+            stunDuration: 0.1,
+          });
+        }
+        cloud.attacksLeft--;
+      }
+      if (cloud.attacksLeft > 0) survivors.push(cloud);
+    }
+    this.stormClouds = survivors;
+  }
+
   private periodicDamage(base: number, scale = 1): number {
     const p = this.player;
     return (base + 2.2 * p.attrs.arcana + 1.2 * p.attrs.element) * this.stats.abilityMult * scale;
@@ -1797,6 +2326,66 @@ export class Game {
             });
           }
         }
+      }
+    }
+
+    // Бум (Магия 6): мина каждые 3 секунды
+    if (this.hero.id === 'bum' && stats.bumMineInterval > 0) {
+      p.bumMineTimer -= dt;
+      if (p.bumMineTimer <= 0) {
+        p.bumMineTimer = stats.bumMineInterval;
+        this.placeBumMine();
+      }
+    }
+
+    // Клык (Магия 6/10): метки на врагах
+    if (this.hero.id === 'klyk' && stats.klykMarkInterval > 0) {
+      p.klykMarkTimer -= dt;
+      if (p.klykMarkTimer <= 0) {
+        if (this.enemies.some((enemy) => enemy.hp > 0)) {
+          p.klykMarkTimer = stats.klykMarkInterval;
+          this.placeKlykMark();
+        } else {
+          p.klykMarkTimer = 0.25;
+        }
+      }
+    }
+
+    // Мольфар (Магия 6/10): грозовые тучи появляются строго раз в 5 секунд.
+    // Таймер появления идёт независимо от времени жизни уже существующих туч.
+    if (this.hero.id === 'molfar' && stats.molfarStormCloudInterval > 0) {
+      p.molfarCloudTimer -= dt;
+      while (p.molfarCloudTimer <= 0) {
+        p.molfarCloudTimer += stats.molfarStormCloudInterval;
+        const alive = this.enemies.filter((enemy) => enemy.hp > 0);
+        if (alive.length > 0) {
+          this.spawnStormCloud(this.rng.pick(alive));
+          this.fx.ring(this.player.x, this.player.y, 60, 0.24, '#ffe27a', 4);
+          this.sfx('shoot_chain');
+        }
+      }
+    }
+
+    // Вьюга (Магия 6): снежная метель вокруг героя
+    if (this.hero.id === 'vyuga' && stats.vyugaBlizzard) {
+      p.blizzardTimer -= dt;
+      if (p.blizzardTimer <= 0) {
+        p.blizzardTimer = 1;
+        const radius = stats.vyugaBlizzardRadius;
+        const targets = this.enemies.filter(
+          (enemy) => enemy.hp > 0 && !enemy.intangible && Math.hypot(enemy.x - p.x, enemy.y - p.y) <= radius + enemy.radius,
+        );
+        for (const enemy of targets) {
+          this.applyAdditiveSlowToEnemy(enemy, stats.vyugaBlizzardSlowBonus, 1.5);
+          this.damageEnemy(enemy, stats.vyugaBlizzardDamage * stats.abilityMult, p.x, p.y, {
+            source: 'ability',
+            element: 'frost',
+            allowSplash: false,
+            color: '#8fe0ff',
+            size: 18,
+          });
+        }
+        if (targets.length > 0) this.fx.ring(p.x, p.y, radius, 0.3, '#8fe0ff', 4, false, 14);
       }
     }
 
@@ -2232,12 +2821,36 @@ export class Game {
     if (enemy.intangible) return 0;
     // Некоторые враги (скелет, призрак, тыквенный рыцарь) полностью невосприимчивы к яду
     if (opts.dot && opts.element === 'poison' && enemy.poisonImmune) return 0;
+    if (opts.fixedDamage) {
+      const dealt = Math.min(rawDamage, enemy.hp);
+      enemy.hp = Math.max(0, enemy.hp - rawDamage);
+      enemy.hitFlash = Math.max(enemy.hitFlash, 0.18);
+      this.damageDealt += dealt;
+      if (!opts.silent) {
+        const fixedColor = opts.color ?? '#8fe0ff';
+        this.fx.floater(enemy.x, enemy.y - enemy.radius - 6, String(Math.round(rawDamage)), fixedColor, opts.size ?? 22, false);
+      }
+      if (enemy.hp <= 0) this.onEnemyKilled(enemy, opts);
+      return dealt;
+    }
+    const targetWasFullHp = enemy.hp >= enemy.maxHp - 0.001;
     const primary = opts.element ?? 'physical';
     const infusions = opts.dot
       ? []
       : [...new Set((opts.infusions ?? []).filter((el) => el !== 'physical' && el !== primary && !(enemy.poisonImmune && el === 'poison')))];
     const portions = new Map<ElementId, number>();
     let amount = rawDamage;
+    // Вьюга (Магия 3): замедление усиливает ледяной урон
+    let frostSlowAmp = 1;
+    if (this.hero.id === 'vyuga' && this.stats.vyugaFrostSlowAmp) {
+      const slowPct =
+        this.time < enemy.frozenUntil
+          ? 1.5
+          : this.time < enemy.slowUntil
+            ? clamp(1 - enemy.slowFactor, 0, 2)
+            : 0;
+      frostSlowAmp += slowPct;
+    }
 
     if (!opts.dot) {
       amount = 0;
@@ -2245,6 +2858,7 @@ export class Game {
       if (primary !== 'physical' && !(enemy.poisonImmune && primary === 'poison')) {
         primaryPart *= this.stats.elementMult[primary] ?? 1;
         primaryPart *= clamp(1 - (enemy.resist?.[primary] ?? 0), 0.2, 2.0);
+        if (primary === 'frost') primaryPart *= frostSlowAmp;
         portions.set(primary, primaryPart);
       } else if (enemy.poisonImmune && primary === 'poison') {
         primaryPart = 0;
@@ -2255,15 +2869,11 @@ export class Game {
         let part = rawDamage * INFUSION_DAMAGE_FRACTION;
         part *= this.stats.elementMult[inf] ?? 1;
         part *= clamp(1 - (enemy.resist?.[inf] ?? 0), 0.2, 2.0);
+        if (inf === 'frost') part *= frostSlowAmp;
         portions.set(inf, (portions.get(inf) ?? 0) + part);
         amount += part;
       }
       if (amount <= 0) return 0;
-      // Пассивка Мольфара: урон линейно растёт с расстоянием до цели (до +150% на 1000)
-      if (this.hero.id === 'molfar') {
-        const dist = Math.hypot(enemy.x - this.player.x, enemy.y - this.player.y);
-        amount *= 1 + MOLFAR_DISTANCE_DAMAGE_BONUS * Math.min(1, dist / MOLFAR_DISTANCE_DAMAGE_RANGE);
-      }
       if (this.time < enemy.shockUntil) amount *= 1.12;
       // Пассивка Вьюги: замедленные враги получают +18% урона
       if (opts.source === 'weapon' && this.hero.id === 'vyuga' && this.time < enemy.slowUntil) {
@@ -2282,6 +2892,26 @@ export class Game {
         amount *= 1 + this.stats.executeBonus;
       }
       amount = Math.max(1, amount);
+      // Искра (Магия 10): с шансом 30% дополнительный урон по цели с полным здоровьем, на него действует крит
+      if (
+        this.hero.id === 'iskra' &&
+        this.stats.iskraFullHpBonusChance > 0 &&
+        this.stats.iskraFullHpBonusPct > 0 &&
+        targetWasFullHp &&
+        opts.source === 'weapon' &&
+        this.rng.chance(this.stats.iskraFullHpBonusChance)
+      ) {
+        let bonus = enemy.maxHp * this.stats.iskraFullHpBonusPct;
+        if (opts.crit) bonus *= this.currentCritMult();
+        amount += bonus;
+      }
+      // Мольфар: урон линейно растёт с расстоянием от 0 в упор до максимума на 800
+      if (this.hero.id === 'molfar') {
+        const dist = Math.hypot(enemy.x - this.player.x, enemy.y - this.player.y);
+        const ratio = clamp(dist / MOLFAR_DISTANCE_DAMAGE_RANGE, 0, 1);
+        if (ratio <= 0) return 0;
+        amount *= this.stats.molfarDistanceMaxMult * ratio;
+      }
     } else {
       amount = Math.max(0.5, rawDamage);
     }
@@ -2472,7 +3102,7 @@ export class Game {
   ): number {
     let total = 0;
     for (const enemy of [...this.enemies]) {
-      if (enemy.hp <= 0) continue;
+      if (enemy.hp <= 0 || enemy.id === opts.excludeId) continue;
       const d = Math.hypot(enemy.x - x, enemy.y - y);
       if (d > radius + enemy.radius) continue;
       let dmg = damage;
@@ -2494,8 +3124,10 @@ export class Game {
   }
 
   private onEnemyKilled(enemy: Enemy, _opts: DamageOptions): void {
-    // Скелеты не умирают окончательно: рассыпаются в кучу костей, которую нужно растоптать
-    if (enemy.kind === 'skeleton' && !enemy.isMiniboss) {
+    const frozenDeath = this.time < enemy.frozenUntil;
+    // Скелеты не умирают окончательно: рассыпаются в кучу костей, которую нужно растоптать.
+    // Растаявшая ледышка не оставляет костей и посмертных эффектов.
+    if (enemy.kind === 'skeleton' && !enemy.isMiniboss && !frozenDeath) {
       this.spawnBonePile(enemy, this.time < enemy.poisonUntil || _opts.element === 'poison');
       return;
     }
@@ -2509,7 +3141,7 @@ export class Game {
       this.onMinibossDefeated(enemy);
     } else {
       this.sfx('kill');
-      this.handleEnemyDeath(enemy);
+      if (!frozenDeath) this.handleEnemyDeath(enemy);
     }
 
     // Искры опыта
@@ -2686,6 +3318,21 @@ export class Game {
         pulse.color,
         remaining,
         pulse.interval,
+      );
+    }
+
+    // Бум (Магия 10): перезарядка машины начинается после её взрыва
+    if (stats.bumCarUnlocked) {
+      const ability = HERO_ABILITY_MAP[`${this.hero.id}:arcana:10`];
+      const remaining = Math.max(0, p.bumCarReadyAt - this.time);
+      add(
+        `${this.hero.id}:arcana:10`,
+        'ability',
+        ability?.name ?? 'Машина Бума',
+        ability?.icon ?? '✺',
+        '#ff8a3d',
+        remaining,
+        stats.bumCarCooldown,
       );
     }
 
@@ -3237,29 +3884,34 @@ export class Game {
     fromY?: number,
     element: ElementId = 'physical',
     sourceId?: string,
+    opts: { ignoreShield?: boolean; ignoreModifiers?: boolean; ignoreInvuln?: boolean } = {},
   ): number {
     this.lastPlayerDamageHp = 0;
     this.lastPlayerDamageAbsorbed = 0;
     if (this.state !== 'running') return 0;
     const p = this.player;
+    if (p.hp <= 0) return 0;
     // Глобальная неуязвимость остаётся только у рывка/возрождения/старта
-    if (p.invuln > 0 || p.hp <= 0) return 0;
+    if (!opts.ignoreInvuln && p.invuln > 0) return 0;
     // Недавние источники урона: одна и та же сущность бьёт не чаще раза в 0.5 с
     p.damageSources = p.damageSources.filter((s) => s.until > this.time);
     if (sourceId && p.damageSources.some((s) => s.id === sourceId)) return 0;
     if (sourceId) p.damageSources.push({ id: sourceId, until: this.time + 0.5 });
     const stats = this.stats;
-    let incoming = rawDamage * stats.damageTakenMult;
-    if (element !== 'physical') {
-      incoming *= Math.max(0.25, 1 - stats.elementResist);
+    let incoming = rawDamage;
+    if (!opts.ignoreModifiers) {
+      incoming *= stats.damageTakenMult;
+      if (element !== 'physical') {
+        incoming *= Math.max(0.25, 1 - stats.elementResist);
+      }
+      incoming = Math.max(1, incoming);
     }
-    incoming = Math.max(1, incoming);
 
     // Щит (обычные барьеры и «Стылая кровь») поглощает урон до HP
     let remaining = incoming;
     let absorbed = 0;
     if (this.hero.id === 'vyuga') this.normalizeColdShieldOverflow();
-    if (p.barrierHp > 0) {
+    if (!opts.ignoreShield && p.barrierHp > 0) {
       const totalShield = Math.max(0, p.barrierHp);
       const coldBefore = Math.min(Math.max(0, p.coldShieldHp), totalShield);
       const normalBefore = totalShield - coldBefore;
@@ -3902,6 +4554,15 @@ export class Game {
         }
       }
 
+      // Вьюга (Магия 10): замедленный 3 секунды враг замораживается в ледышку
+      this.updateVyugaFreezeState(enemy, dt);
+      if (enemy.hp <= 0) continue;
+      if (this.time < enemy.frozenUntil) {
+        enemy.knockVx = 0;
+        enemy.knockVy = 0;
+        continue;
+      }
+
       updateEnemyAI(this, enemy, dt);
 
       // Отбрасывание
@@ -4089,7 +4750,6 @@ export class Game {
       source: 'weapon',
       element,
       infusions,
-      color,
       knockback: pr.knockback,
       centerFalloff: true,
       slowFactor: pr.slowFactor,
@@ -4195,7 +4855,6 @@ export class Game {
             source: 'blast',
             element,
             infusions: b.infusions,
-            color,
             knockback: 110,
             centerFalloff: true,
             slowFactor: b.slowFactor,
@@ -4602,6 +5261,7 @@ export class Game {
 
     // Телеграфы взрывов и опасные зоны (под сущностями)
     this.drawGroundTelegraphs(ctx, t);
+    this.drawBumMines(ctx, t);
 
     // Искры опыта (под персонажами)
     for (const pk of this.pickups) this.drawPickup(ctx, pk, t);
@@ -4648,6 +5308,40 @@ export class Game {
       ctx.stroke();
       ctx.restore();
     }
+
+    // Метель Вьюги (Магия 6): радиус 500
+    if (this.stats.vyugaBlizzard && this.player.hp > 0) {
+      const p = this.player;
+      ctx.save();
+      ctx.globalAlpha = 0.07;
+      fillCircle(ctx, p.x, p.y, this.stats.vyugaBlizzardRadius, '#8fe0ff');
+      ctx.globalAlpha = 0.34;
+      ctx.strokeStyle = '#8fe0ff';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([12, 14]);
+      ctx.lineDashOffset = -t * 24;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, this.stats.vyugaBlizzardRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Мольфар: пунктирная окружность максимального бонуса урона (800)
+    if (this.hero.id === 'molfar' && this.player.hp > 0) {
+      const p = this.player;
+      ctx.save();
+      ctx.globalAlpha = 0.28;
+      ctx.strokeStyle = '#ffe27a';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([14, 16]);
+      ctx.lineDashOffset = -t * 18;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, MOLFAR_DISTANCE_DAMAGE_RANGE, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    this.drawStormClouds(ctx, t);
 
     // Красные линии рывка Клыка (Ловкость 6)
     this.drawKlykDashLines(ctx, t);
@@ -4708,25 +5402,48 @@ export class Game {
         });
       }
     }
+    for (const shadow of this.klykShadows) {
+      const fade = clamp(shadow.timer / shadow.maxTimer, 0, 1);
+      drawables.push({
+        y: shadow.y,
+        draw: () => {
+          ctx.save();
+          ctx.globalAlpha = 0.72 * fade;
+          ctx.translate(shadow.x, shadow.y - 6);
+          drawHeroArt(ctx, 'klyk', {
+            time: t,
+            moving: false,
+            flip: Math.cos(shadow.angle) >= 0 ? 1 : -1,
+            attackFlash: 1 - fade,
+            hurtFlash: 0,
+            ghost: 0.65,
+          });
+          ctx.restore();
+        },
+      });
+    }
     const p = this.player;
     drawables.push({
       y: p.y,
       draw: () => {
         // Индикатор рывка и неуязвимости
         if (p.hp > 0) {
-          const blink = p.invuln > 0 && p.dashTime <= 0 && Math.floor(t * 18) % 2 === 0;
-          const ghost = p.invuln > 0.7 ? 0.65 : blink ? 0.55 : 1;
-          ctx.save();
-          ctx.translate(p.x, p.y - 6);
-          drawHeroArt(ctx, p.heroId, {
-            time: p.animTime,
-            moving: p.moving,
-            flip: Math.cos(p.aim) >= 0 ? 1 : -1,
-            attackFlash: p.castFlash / 0.22,
-            hurtFlash: p.hitFlash,
-            ghost,
-          });
-          ctx.restore();
+          const hideHeroInCar = this.hero.id === 'bum' && this.car !== null && this.car.driverInside;
+          if (!hideHeroInCar) {
+            const blink = p.invuln > 0 && p.dashTime <= 0 && Math.floor(t * 18) % 2 === 0;
+            const ghost = p.invuln > 0.7 ? 0.65 : blink ? 0.55 : 1;
+            ctx.save();
+            ctx.translate(p.x, p.y - 6);
+            drawHeroArt(ctx, p.heroId, {
+              time: p.animTime,
+              moving: p.moving,
+              flip: Math.cos(p.aim) >= 0 ? 1 : -1,
+              attackFlash: p.castFlash / 0.22,
+              hurtFlash: p.hitFlash,
+              ghost,
+            });
+            ctx.restore();
+          }
           // Щит (способности Стойкости и «Стылая кровь» Вьюги)
           const totalShield = Math.max(0, p.barrierHp);
           if (totalShield > 0) {
@@ -4828,6 +5545,14 @@ export class Game {
         }
       },
     });
+    // Машина Бума рисуется поверх модельки героя (в том числе когда он внутри)
+    if (this.car) {
+      const car = this.car;
+      drawables.push({
+        y: car.driverInside ? p.y + 0.01 : car.y,
+        draw: () => this.drawBumCar(ctx, car, t),
+      });
+    }
     drawables.sort((a, b) => a.y - b.y);
     for (const d of drawables) d.draw();
 
@@ -5525,12 +6250,37 @@ export class Game {
       case 'bolt': {
         const angle = Math.atan2(pr.vy, pr.vx);
         ctx.translate(pr.x, pr.y);
-        glow(ctx, 0, 0, pr.crit ? 34 : 26, pr.color, 0.65);
         ctx.rotate(angle);
+        if (pr.empowered) {
+          // Тонкий длинный след за усиленной пулей
+          const trailLen = 96;
+          const trail = ctx.createLinearGradient(-trailLen, 0, 4, 0);
+          trail.addColorStop(0, 'rgba(255, 246, 201, 0)');
+          trail.addColorStop(0.55, 'rgba(255, 226, 122, 0.45)');
+          trail.addColorStop(1, 'rgba(255, 255, 255, 0.95)');
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.globalAlpha = 0.28;
+          ctx.strokeStyle = '#ffe27a';
+          ctx.lineWidth = 5.5;
+          ctx.beginPath();
+          ctx.moveTo(-trailLen, 0);
+          ctx.lineTo(2, 0);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = trail;
+          ctx.lineWidth = 2.1;
+          ctx.beginPath();
+          ctx.moveTo(-trailLen, 0);
+          ctx.lineTo(4, 0);
+          ctx.stroke();
+          ctx.restore();
+        }
+        glow(ctx, 0, 0, pr.empowered ? 42 : pr.crit ? 34 : 26, pr.color, pr.empowered ? 0.85 : 0.65);
         // хвост
-        fillEllipse(ctx, -14, 0, 14, 5, pr.color);
-        fillCircle(ctx, 0, 0, pr.crit ? 9 : 7.5, pr.crit ? '#fff6c9' : '#ffd15c', COLORS.ink, 2.6);
-        drawStar(ctx, 0, 0, pr.crit ? 6.5 : 5, pr.crit ? '#ffffff' : '#fff4d6', undefined, 0, t * 8);
+        fillEllipse(ctx, -14, 0, pr.empowered ? 22 : 14, pr.empowered ? 4.2 : 5, pr.color);
+        fillCircle(ctx, 0, 0, pr.empowered ? 10.5 : pr.crit ? 9 : 7.5, pr.empowered ? '#ffffff' : pr.crit ? '#fff6c9' : '#ffd15c', COLORS.ink, 2.6);
+        drawStar(ctx, 0, 0, pr.empowered ? 7.5 : pr.crit ? 6.5 : 5, pr.empowered ? '#fff6c9' : pr.crit ? '#ffffff' : '#fff4d6', undefined, 0, t * 8);
         break;
       }
       case 'shard': {
@@ -5709,10 +6459,306 @@ export class Game {
   protected drawEnemyStatusFx(ctx: Ctx, enemy: Enemy, t: number): void {
     if (enemy.hp <= 0 || enemy.intangible) return;
     const now = this.time;
+    if (now < enemy.frozenUntil) this.drawFrozenCrystalFx(ctx, enemy, t);
     if (now < enemy.slowUntil && enemy.kind !== 'frost') this.drawFrostStatusFx(ctx, enemy, t);
     if (now < enemy.burnUntil) this.drawBurningStatusFx(ctx, enemy, t);
     if (now < enemy.poisonUntil) this.drawPoisonStatusFx(ctx, enemy, t);
     if (now < enemy.shockUntil) this.drawShockStatusFx(ctx, enemy, t);
+    if (enemy.klykMarked) this.drawKlykMarkFx(ctx, enemy, t);
+  }
+
+  private drawFrozenCrystalFx(ctx: Ctx, enemy: Enemy, t: number): void {
+    const r = enemy.radius;
+    const pulse = 0.75 + Math.sin(t * 8 + enemy.seed) * 0.25;
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y - r * 0.15);
+    ctx.globalAlpha = 0.42;
+    fillCircle(ctx, 0, 0, r * 1.15, '#8fe0ff', '#d7f7ff', 3.5);
+    ctx.globalAlpha = 0.65 + pulse * 0.2;
+    ctx.strokeStyle = '#eaf9ff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      const px = Math.cos(a) * r * 1.25;
+      const py = Math.sin(a) * r * 1.25;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.globalAlpha = 0.8;
+    for (let i = 0; i < 3; i++) {
+      const a = t * 1.4 + (i / 3) * Math.PI * 2;
+      drawStar(ctx, Math.cos(a) * r * 0.75, Math.sin(a) * r * 0.55, 5, '#d7f7ff', COLORS.ink, 1.4, a);
+    }
+    ctx.restore();
+  }
+
+  private drawKlykMarkFx(ctx: Ctx, enemy: Enemy, t: number): void {
+    const r = enemy.radius;
+    const bob = Math.sin(t * 5 + enemy.seed) * 2.5;
+    const red = '#ff1f36';
+    const redDark = '#a80017';
+    const redLight = '#ff6270';
+    const stroke = '#5a0010';
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y - r - 37 + bob);
+    ctx.globalAlpha = 0.97;
+    ctx.shadowColor = '#ff1f36';
+    ctx.shadowBlur = 9;
+
+    // Верхний ряд: два длинных клыка по краям и четыре резца
+    const topFang = (mirror: boolean): void => {
+      ctx.save();
+      if (mirror) ctx.scale(-1, 1);
+      ctx.beginPath();
+      ctx.moveTo(-19, -27);
+      ctx.bezierCurveTo(-27, -25, -31, -14, -32, -2);
+      ctx.quadraticCurveTo(-32, 6, -26, 11);
+      ctx.quadraticCurveTo(-24, 3, -22, -7);
+      ctx.quadraticCurveTo(-20, -18, -16, -27);
+      ctx.closePath();
+      ctx.fillStyle = red;
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      // Блик по внутреннему краю
+      ctx.beginPath();
+      ctx.moveTo(-20, -24);
+      ctx.quadraticCurveTo(-25, -15, -27, -1);
+      ctx.strokeStyle = redLight;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+    };
+    topFang(false);
+    topFang(true);
+    // Верхние малые резцы
+    fillRoundRect(ctx, -19, -26, 7.5, 19, 3.4, red, stroke, 1.4);
+    fillRoundRect(ctx, 11.5, -26, 7.5, 19, 3.4, red, stroke, 1.4);
+    // Верхние центральные резцы
+    fillRoundRect(ctx, -11, -27, 10.5, 25, 4.4, red, stroke, 1.5);
+    fillRoundRect(ctx, 0.5, -27, 10.5, 25, 4.4, red, stroke, 1.5);
+    // Тонкие блики на верхних резцах
+    fillRoundRect(ctx, -9.2, -24.5, 2.2, 16, 1.1, redLight);
+    fillRoundRect(ctx, 2.3, -24.5, 2.2, 16, 1.1, redLight);
+    fillRoundRect(ctx, -17.3, -23.5, 1.7, 11, 0.8, redLight);
+    fillRoundRect(ctx, 13.2, -23.5, 1.7, 11, 0.8, redLight);
+
+    // Нижний ряд: клыки смотрят вверх, резцы короче верхних
+    const bottomFang = (mirror: boolean): void => {
+      ctx.save();
+      if (mirror) ctx.scale(-1, 1);
+      ctx.beginPath();
+      ctx.moveTo(-25, 27);
+      ctx.bezierCurveTo(-27, 20, -26, 12, -22, 5);
+      ctx.quadraticCurveTo(-20, 2, -19, 1);
+      ctx.quadraticCurveTo(-17, 8, -17, 14);
+      ctx.quadraticCurveTo(-17, 21, -15, 27);
+      ctx.closePath();
+      ctx.fillStyle = red;
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-22, 24);
+      ctx.quadraticCurveTo(-23.5, 15, -21, 6);
+      ctx.strokeStyle = redLight;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.restore();
+    };
+    bottomFang(false);
+    bottomFang(true);
+    // Нижние малые резцы
+    fillRoundRect(ctx, -14.5, 8, 6, 17, 2.8, red, stroke, 1.4);
+    fillRoundRect(ctx, 8.5, 8, 6, 17, 2.8, red, stroke, 1.4);
+    // Нижние центральные резцы
+    fillRoundRect(ctx, -8, 6.5, 8, 20.5, 3.6, red, stroke, 1.5);
+    fillRoundRect(ctx, 0, 6.5, 8, 20.5, 3.6, red, stroke, 1.5);
+    fillRoundRect(ctx, -6.5, 9, 1.8, 13, 0.9, redLight);
+    fillRoundRect(ctx, 1.5, 9, 1.8, 13, 0.9, redLight);
+
+    // Небольшая тёмно-красная тень у основания клыков
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = redDark;
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.moveTo(-24, 10);
+    ctx.lineTo(-20, 3);
+    ctx.moveTo(24, 10);
+    ctx.lineTo(20, 3);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawBumMines(ctx: Ctx, t: number): void {
+    for (const mine of this.bumMines) {
+      ctx.save();
+      ctx.globalAlpha = 0.24 + Math.sin(t * 5 + mine.id) * 0.06;
+      fillCircle(ctx, mine.x, mine.y, mine.blastRadius, '#ffb347');
+      ctx.globalAlpha = 0.75;
+      ctx.strokeStyle = '#ffb347';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 8]);
+      ctx.lineDashOffset = -t * 16;
+      ctx.beginPath();
+      ctx.arc(mine.x, mine.y, mine.blastRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([4, 6]);
+      ctx.globalAlpha = 0.4;
+      ctx.beginPath();
+      ctx.arc(mine.x, mine.y, mine.triggerRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      fillCircle(ctx, mine.x, mine.y, 11, '#4b3a5a', COLORS.ink, 3);
+      fillCircle(ctx, mine.x, mine.y - 2, 4, '#ffd15c');
+      ctx.restore();
+    }
+  }
+
+  private drawStormClouds(ctx: Ctx, t: number): void {
+    for (const cloud of this.stormClouds) {
+      const cx = cloud.x;
+      const cy = cloud.y - 125;
+      const pulse = 0.7 + Math.sin(t * 5 + cloud.id) * 0.3;
+      ctx.save();
+      ctx.globalAlpha = 0.35 + pulse * 0.15;
+      fillCircle(ctx, cx, cy, 48, '#4b4b78');
+      ctx.globalAlpha = 0.88;
+      fillCircle(ctx, cx - 28, cy + 4, 26, '#7777a8', COLORS.ink, 2.5);
+      fillCircle(ctx, cx, cy - 6, 32, '#8a8ac0', COLORS.ink, 2.5);
+      fillCircle(ctx, cx + 30, cy + 4, 25, '#7777a8', COLORS.ink, 2.5);
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = '#ffe27a';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 8]);
+      ctx.lineDashOffset = t * 20;
+      ctx.beginPath();
+      ctx.arc(cx, cloud.y, cloud.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawBumCar(ctx: Ctx, car: BumCar, t: number): void {
+    const angle = Math.atan2(car.dirY, car.dirX);
+    const burnProgress = clamp(1 - car.life / Math.max(0.01, car.maxLife), 0, 1);
+    ctx.save();
+    ctx.translate(car.x, car.y);
+    ctx.rotate(angle);
+    // Вся модель машины увеличена вдвое
+    ctx.scale(2, 2);
+    // Вид сверху: машина всегда развёрнута по направлению движения
+    ctx.globalAlpha = 0.32;
+    fillEllipse(ctx, 0, 7, 51, 26, '#0a0a25');
+    ctx.globalAlpha = 1;
+    // Тёплое зарево пожара под машиной
+    ctx.save();
+    glow(ctx, 0, 0, 58 + burnProgress * 18, '#ff8a3d', 0.28 + burnProgress * 0.22);
+    ctx.restore();
+    // Длинный чёрный кузов
+    fillRoundRect(ctx, -48, -22, 96, 44, 14, '#111119', COLORS.ink, 3.6);
+    fillRoundRect(ctx, -42, -16, 84, 32, 10, '#1b1b27');
+    // Колёса по бокам
+    for (const wx of [-30, 29]) {
+      for (const wy of [-27, 18]) {
+        fillRoundRect(ctx, wx - 9, wy, 18, 9, 4, '#080810', COLORS.ink, 2.8);
+        fillRoundRect(ctx, wx - 5, wy + 2.5, 10, 4, 2, '#3a3a4c');
+      }
+    }
+    // Стёкла и крыша
+    fillRoundRect(ctx, -25, -17, 16, 34, 6, '#5b6d92', COLORS.ink, 2.4);
+    fillRoundRect(ctx, 17, -17, 13, 34, 6, '#5b6d92', COLORS.ink, 2.4);
+    fillRoundRect(ctx, -8, -15, 24, 30, 7, '#20202e', COLORS.ink, 2.4);
+    // Фары и задние фонари
+    fillCircle(ctx, 44, -12, 4.2, '#ffe27a', COLORS.ink, 2);
+    fillCircle(ctx, 44, 12, 4.2, '#ffe27a', COLORS.ink, 2);
+    fillCircle(ctx, -45, -12, 3.4, '#ff5d73', COLORS.ink, 2);
+    fillCircle(ctx, -45, 12, 3.4, '#ff5d73', COLORS.ink, 2);
+
+    // Машина горит всё время: и с медведем внутри, и после его высадки
+    this.drawBumCarFire(ctx, t, car.id, burnProgress);
+
+    if (car.driverInside) {
+      // Каска медведя видна из машины, пока Бум внутри; фонарь смотрит по ходу движения
+      const helmetX = -2;
+      const helmetY = 0;
+      fillCircle(ctx, helmetX - 3, helmetY - 10, 5.5, '#b9774a', COLORS.ink, 2.4);
+      fillCircle(ctx, helmetX - 3, helmetY + 10, 5.5, '#b9774a', COLORS.ink, 2.4);
+      fillCircle(ctx, helmetX, helmetY, 12.5, '#c98a5a', COLORS.ink, 2.8);
+      fillCircle(ctx, helmetX - 2, helmetY, 8.2, '#e0a574');
+      // Фонарь на каске направлен вперёд (+X в локальных координатах машины)
+      const lampX = helmetX + 11;
+      const lampY = helmetY;
+      ctx.save();
+      ctx.globalAlpha = 0.22 + Math.sin(t * 12) * 0.04;
+      ctx.fillStyle = '#ffe27a';
+      ctx.beginPath();
+      ctx.moveTo(lampX, lampY - 4);
+      ctx.lineTo(lampX + 38, lampY - 15);
+      ctx.lineTo(lampX + 38, lampY + 15);
+      ctx.lineTo(lampX, lampY + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      glow(ctx, lampX, lampY, 15, '#ffe27a', 0.85);
+      fillCircle(ctx, lampX, lampY, 4.2, '#fff6c9', COLORS.ink, 2);
+    }
+    ctx.restore();
+  }
+
+  private drawBumCarFire(ctx: Ctx, t: number, seed: number, progress: number): void {
+    const intensity = 0.8 + progress * 0.45;
+    const flame = (x: number, y: number, h: number, w: number, phase: number, color: string): void => {
+      const sway = Math.sin(t * 13 + phase + seed) * w * 0.55;
+      const tall = h * (0.82 + Math.sin(t * 17 + phase * 1.7 + seed) * 0.18) * intensity;
+      ctx.beginPath();
+      ctx.moveTo(x - w, y);
+      ctx.quadraticCurveTo(x - w * 1.2 + sway * 0.4, y - tall * 0.5, x + sway, y - tall);
+      ctx.quadraticCurveTo(x + w * 1.15 + sway * 0.5, y - tall * 0.42, x + w, y);
+      ctx.quadraticCurveTo(x, y + w * 0.35, x - w, y);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(40, 14, 18, 0.55)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    };
+    ctx.save();
+    // Языки пламени по кузову и сзади
+    flame(-43, 8, 26, 12, 0.2, '#ff6b3d');
+    flame(-43, -8, 22, 10, 2.1, '#ff8a3d');
+    flame(-28, 0, 24, 13, 4.3, '#ff7a3d');
+    flame(-8, 5, 20, 11, 1.4, '#ff9a45');
+    flame(14, -4, 18, 10, 3.7, '#ffb347');
+    flame(-2, 0, 15, 8, 5.6, '#ffe27a');
+    // Внутренние яркие сердцевины
+    flame(-43, 3, 15, 6, 0.9, '#ffd15c');
+    flame(-28, -3, 13, 6, 3.1, '#fff0a8');
+    flame(-8, 0, 11, 5, 5.1, '#fff4c2');
+    // Дым, поднимающийся вверх-назад
+    for (let i = 0; i < 4; i++) {
+      const phase = (t * 0.9 + i * 0.27 + seed * 0.13) % 1;
+      const sx = -24 - i * 9 - phase * 26;
+      const sy = -18 - i * 5 - phase * 20;
+      ctx.globalAlpha = (1 - phase) * (0.28 + progress * 0.16);
+      fillCircle(ctx, sx, sy, 7 + phase * 10, i % 2 === 0 ? '#6b6470' : '#4a4558');
+    }
+    // Искры и угли
+    for (let i = 0; i < 8; i++) {
+      const cycle = ((t * (1.1 + (i % 3) * 0.3) + i * 0.17 + seed) % 1 + 1) % 1;
+      const ex = -38 + Math.sin(t * 4 + i * 2.3 + seed) * (16 + i * 4) - cycle * 22;
+      const ey = Math.sin(t * 5.3 + i * 1.9 + seed) * 18 - cycle * 26;
+      ctx.globalAlpha = (1 - cycle) * (0.65 + progress * 0.3);
+      fillCircle(ctx, ex, ey, 1.6 + (i % 2) * 1.1, i % 2 === 0 ? '#ffe27a' : '#ffb347');
+    }
+    ctx.restore();
   }
 
   /** Горящий враг: языки пламени, тлеющая земля и взлетающие искры. */
@@ -6037,6 +7083,12 @@ export class Game {
 
     if (nextValue > oldValue) {
       const newly = getNewlyUnlockedAbilities(this.hero.id, attr, oldValue, nextValue);
+      if (attr === 'arcana' && newly.length > 0) {
+        if (nextStats.bumMineInterval > 0) p.bumMineTimer = nextStats.bumMineInterval;
+        if (nextStats.klykMarkInterval > 0) p.klykMarkTimer = nextStats.klykMarkInterval;
+        if (nextStats.molfarStormCloudInterval > 0) p.molfarCloudTimer = nextStats.molfarStormCloudInterval;
+        if (nextStats.vyugaBlizzard) p.blizzardTimer = 1;
+      }
       for (const ability of newly) {
         if (prevAbilities.has(ability.id)) continue;
         if (ability.attr === 'vitality' && ability.threshold === 3) {
@@ -6143,7 +7195,7 @@ export class Game {
     const nextStats = deriveStats(this.hero, p.attrs, p.artifacts, p.infusionChoices);
     const hpDiff = nextStats.maxHp - prevStats.maxHp;
     if (hpDiff > 0) p.hp += hpDiff;
-    if (id === 'giant_heart' && owned) p.hp += 25;
+    if (id === 'giant_heart' && owned) this.healPlayer(25);
     this.stats = nextStats;
     p.hp = clamp(p.hp, 1, nextStats.maxHp);
     p.maxDashCharges = nextStats.dashCharges;
@@ -6165,6 +7217,10 @@ export class Game {
     this.pickups = [];
     this.ringShotQueues = [];
     this.klykDashLines = [];
+    this.bumMines = [];
+    this.stormClouds = [];
+    this.klykMarks = [];
+    this.klykShadows = [];
   }
 
   // ── Отладочные хуки для тестов и балансировки ──────────────────────────────
@@ -6201,10 +7257,27 @@ export class Game {
     p.coldShieldHp = 0;
     p.hasteUntil = 0;
     p.hasteFactor = 1;
+    p.bumMineTimer = this.stats.bumMineInterval > 0 ? this.stats.bumMineInterval : 0;
+    p.bumCarReadyAt = 0;
+    p.blizzardTimer = 1;
+    p.klykMarkTimer = this.stats.klykMarkInterval > 0 ? this.stats.klykMarkInterval : 0;
+    p.molfarCloudTimer = this.stats.molfarStormCloudInterval > 0 ? this.stats.molfarStormCloudInterval : 0;
+    p.knockVx = 0;
+    p.knockVy = 0;
     p.damageSources = [];
     p.poisonUntil = 0;
     p.poisonDps = 0;
     p.poisonTick = 0;
+    this.bumMines = [];
+    this.car = null;
+    this.stormClouds = [];
+    this.klykMarks = [];
+    this.klykShadows = [];
+    for (const enemy of this.enemies) {
+      enemy.klykMarked = false;
+      enemy.slowElapsed = 0;
+      enemy.frozenUntil = 0;
+    }
   }
 
   debugSetTime(seconds: number): void {

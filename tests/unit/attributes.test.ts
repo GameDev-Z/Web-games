@@ -100,10 +100,14 @@ describe('heroes roster', () => {
     expect(HEROES.vyuga.baseHp).toBe(20);
     expect(HEROES.vyuga.passiveDesc).toContain('Особенность выживания: Стылая кровь');
     expect(HEROES.molfar.attackDamage).toBe(8);
+    expect(HEROES.molfar.chainJumps).toBe(4);
     expect(HEROES.molfar.passiveDesc).toContain('расстоянием');
-    expect(HEROES.molfar.passiveDesc).toContain('+150%');
-    expect(HEROES.iskra.passiveDesc).toContain('каждые 50');
-    expect(HEROES.iskra.passiveDesc).toContain('1%');
+    expect(HEROES.iskra.attackInterval).toBeCloseTo(0.42 / 1.3);
+    expect(HEROES.iskra.passiveDesc.toLowerCase()).toContain('крит');
+    for (const hero of HERO_LIST) {
+      expect(hero.weaponDesc.length).toBeLessThan(120);
+      expect(hero.passiveDesc.length).toBeLessThan(260);
+    }
     // Конусные способности не шире полуокружности (180°)
     expect(MAX_CONE_ARC).toBe(Math.PI);
     expect(clampConeArc(Math.PI * 1.55)).toBe(Math.PI);
@@ -179,9 +183,9 @@ describe('hero-specific abilities: 105 unique abilities (21 per hero)', () => {
       }
     }
     // Никакого общего «метеорита» у Клыка: его Магия 6/10 — вой и кровавая луна
-    expect(getHeroAbilityAt('klyk', 'arcana', 6)?.name).toBe('Лунный вой');
-    expect(getHeroAbilityAt('molfar', 'arcana', 6)?.name).toBe('Метеор');
-    expect(getHeroAbilityAt('iskra', 'arcana', 6)?.name).toBe('Звездопад');
+    expect(getHeroAbilityAt('klyk', 'arcana', 6)?.name).toBe('Кровавая метка');
+    expect(getHeroAbilityAt('molfar', 'arcana', 6)?.name).toBe('Грозовая туча');
+    expect(getHeroAbilityAt('iskra', 'arcana', 6)?.name).toBe('Сверхзаряд');
     // Способности поддержки для новых атрибутов
     expect(getHeroAbilityAt('iskra', 'element', 3)?.name).toBe('Искра стихии');
     expect(getHeroAbilityAt('bum', 'element', 6)?.name).toBe('Двойной фитиль');
@@ -203,7 +207,7 @@ describe('hero-specific abilities: 105 unique abilities (21 per hero)', () => {
       'Тяжёлая шишка',
       'Ловкий толстяк',
       'Медвежья регенерация',
-      'Медовый магнит',
+      'Дальнобойная шишка',
     ]);
     expect(getUnlockedAbilityIds('iskra', attrs(3, 3, 3, 3))).toEqual([
       'iskra:power:3',
@@ -215,7 +219,7 @@ describe('hero-specific abilities: 105 unique abilities (21 per hero)', () => {
     expect(getUnlockedAbilities('iskra', attrs(1, 1, 1, 1, 10, 10, 10)).every((a) => ['element', 'resilience', 'luck'].includes(a.attr))).toBe(true);
     // Мольфар начинает с Магией 3 и сразу имеет свою способность
     expect(getUnlockedAbilityIds('molfar', HEROES.molfar.startAttrs)).toEqual(['molfar:arcana:3']);
-    expect(getUnlockedHeroAbilities('molfar', HEROES.molfar.startAttrs)[0].name).toBe('Громоотвод-магнит');
+    expect(getUnlockedHeroAbilities('molfar', HEROES.molfar.startAttrs)[0].name).toBe('Дальний разряд');
   });
 
   it('reports thresholds, next abilities and progress per hero', () => {
@@ -227,7 +231,7 @@ describe('hero-specific abilities: 105 unique abilities (21 per hero)', () => {
     expect(getNextThreshold('resilience', 3)).toBe(6);
     expect(getNextHeroAbility('iskra', 'power', 5)?.ability.name).toBe('Двойная вспышка');
     expect(getNextHeroAbility('iskra', 'power', 10)).toBeNull();
-    expect(getNextHeroAbility('klyk', 'arcana', 5)?.ability.name).toBe('Лунный вой');
+    expect(getNextHeroAbility('klyk', 'arcana', 5)?.ability.name).toBe('Кровавая метка');
     expect(getNextHeroAbility('iskra', 'element', 2)?.ability.name).toBe('Искра стихии');
     const next = describeNextThreshold('bum', 'agility', 5);
     expect(next?.threshold).toBe(6);
@@ -310,7 +314,7 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
   it('applies per-point scaling for power, agility, vitality, arcana and new attributes', () => {
     const hero = HEROES.iskra;
     const s = deriveStats(hero, attrs(4, 5, 4, 3, 5, 5, 5));
-    // Сила 4 даёт +21%, а порог Силы 3 у Искры добавляет ещё +10%
+    // Сила 4 даёт +21%, а порог Силы 3 у Искры добавляет ещё +10% урона
     expect(s.damageMult).toBeCloseTo((1 + 0.07 * 3) * 1.1);
     expect(s.moveSpeed).toBeCloseTo(hero.moveSpeed * (1 + 0.03 * 4));
     expect(s.attackSpeedMult).toBeCloseTo(1 + 0.035 * 4);
@@ -373,15 +377,28 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
   });
 
   it('gives each hero a unique power threshold kit', () => {
+    const iskraPower3 = getHeroAbilityAt('iskra', 'power', 3);
+    expect(iskraPower3?.name).toBe('Звёздное пробитие');
+    expect(iskraPower3?.description).toContain('пробивают +1 врага');
+    const iskraPower10 = getHeroAbilityAt('iskra', 'power', 10);
+    expect(iskraPower10?.name).toBe('Звёздный натиск');
+    expect(iskraPower10?.description).toContain('Урон +15%');
+    expect(iskraPower10?.description).toContain('скорострельность +25%');
+    expect(iskraPower10?.description).toContain('критического удара +12%');
     const iskra3 = deriveStats(HEROES.iskra, attrs(3, 1, 1, 1));
     expect(iskra3.pierce).toBe(1);
     expect(iskra3.damageMult).toBeCloseTo((1 + 0.14) * 1.1);
+    expect(iskra3.knockbackMult).toBeCloseTo(1.8);
+    expect(iskra3.attackSpeedMult).toBeCloseTo(1);
+    expect(iskra3.critChance).toBeCloseTo(0.18);
     const iskra6 = deriveStats(HEROES.iskra, attrs(6, 1, 1, 1));
     expect(iskra6.extraProjectiles).toBe(1);
     expect(iskra6.critChance).toBeCloseTo(0.18 + 0.08);
     const iskra10 = deriveStats(HEROES.iskra, attrs(10, 1, 1, 1));
-    expect(iskra10.splash).toEqual({ radius: 62, frac: 0.35 });
-    expect(iskra10.damageMult).toBeCloseTo((1 + 0.63) * 1.1 * 1.25);
+    expect(iskra10.splash).toBeNull();
+    expect(iskra10.damageMult).toBeCloseTo((1 + 0.63) * 1.1 * 1.15);
+    expect(iskra10.attackSpeedMult).toBeCloseTo(1.25);
+    expect(iskra10.critChance).toBeCloseTo(0.18 + 0.08 + 0.12);
 
     const bum3 = deriveStats(HEROES.bum, attrs(3, 1, 1, 1));
     expect(bum3.bombRadiusMult).toBeCloseTo(1.2);
@@ -481,38 +498,70 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     expect(getHeroAbilityAt('molfar', 'agility', 10)?.description).toContain('9 молний');
   });
 
-  it('gives each hero unique arcana thresholds - no shared meteor for the wolf', () => {
+  it('reworked arcana: shared pickup radius and per-hero thresholds without xp/pickup heal', () => {
+    expect(deriveStats(HEROES.iskra, attrs(1, 1, 1, 1)).pickupRadius).toBeCloseTo(86);
+    expect(deriveStats(HEROES.iskra, attrs(1, 1, 1, 6)).pickupRadius).toBeCloseTo(86 * 1.5);
+    expect(deriveStats(HEROES.iskra, attrs(1, 1, 1, 6)).xpMult).toBeCloseTo(1);
+    expect(deriveStats(HEROES.iskra, attrs(1, 1, 1, 6)).pickupHeal).toBe(0);
+    for (const hero of HERO_LIST) {
+      const s3 = deriveStats(hero, attrs(1, 1, 1, 3));
+      expect(s3.xpMult).toBeCloseTo(1);
+      expect(s3.pickupHeal).toBe(0);
+      expect(s3.pickupRadius).toBeCloseTo(86 * 1.2);
+    }
+    // Магия 6/10 больше не даёт общих периодических атак
     const iskra6 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 6));
-    expect(iskra6.pickupRadius).toBeCloseTo(86 * 1.3 * 1.6);
-    expect(iskra6.xpMult).toBeCloseTo(1 + 0.1 + 0.2);
-    expect(iskra6.pickupHeal).toBe(1);
-    expect(iskra6.periodicStrike).toMatchObject({ kind: 'stars', count: 2, element: 'fire', radius: 85 });
+    expect(iskra6.iskraEmpoweredShotEvery).toBe(5);
+    expect(iskra6.iskraEmpoweredShotSpeedMult).toBeCloseTo(1.5);
+    expect(iskra6.iskraEmpoweredShotDamageMult).toBeCloseTo(1.5);
+    expect(iskra6.iskraCritExplosion).toBe(false);
+    expect(iskra6.periodicStrike).toBeNull();
     expect(iskra6.periodicNova).toBeNull();
+    const iskra3 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 3));
+    expect(iskra3.iskraDoubleShotChance).toBeCloseTo(0.25);
     const iskra10 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 10));
-    expect(iskra10.abilityMult).toBeCloseTo((1 + 0.45) * 1.25);
-    expect(iskra10.periodicNova).toMatchObject({ kind: 'fire', element: 'fire', radius: 420 });
+    expect(iskra10.iskraFullHpBonusChance).toBeCloseTo(0.3);
+    expect(iskra10.iskraFullHpBonusPct).toBeCloseTo(0.05);
 
+    const bum3 = deriveStats(HEROES.bum, attrs(1, 1, 1, 3));
+    expect(bum3.bombAttackRangeMult).toBeCloseTo(1.1);
+    expect(bum3.bombRadiusMult).toBeCloseTo(1.1);
     const bum6 = deriveStats(HEROES.bum, attrs(1, 1, 1, 6));
-    expect(bum6.pickupHeal).toBe(2);
-    expect(bum6.periodicStrike).toMatchObject({ kind: 'mortar', element: 'fire', radius: 100 });
-    expect(bum6.maxHp).toBe(Math.round(HEROES.bum.baseHp * 1.1));
+    expect(bum6.bumMineInterval).toBe(3);
+    expect(bum6.periodicStrike).toBeNull();
+    const bum10 = deriveStats(HEROES.bum, attrs(1, 1, 1, 10));
+    expect(bum10.bumCarUnlocked).toBe(true);
+    expect(bum10.bumCarCooldown).toBe(10);
 
+    expect(deriveStats(HEROES.vyuga, attrs(1, 1, 1, 3)).vyugaFrostSlowAmp).toBe(true);
     const vyuga6 = deriveStats(HEROES.vyuga, attrs(1, 1, 1, 6));
-    expect(vyuga6.periodicStrike).toMatchObject({ kind: 'comet', element: 'frost', slowFactor: 0.6 });
+    expect(vyuga6.vyugaBlizzard).toBe(true);
+    expect(vyuga6.vyugaBlizzardRadius).toBe(500);
+    expect(vyuga6.periodicStrike).toBeNull();
     const vyuga10 = deriveStats(HEROES.vyuga, attrs(1, 1, 1, 10));
-    expect(vyuga10.periodicNova).toMatchObject({ kind: 'frost', slowFactor: 0.5, radius: 430 });
+    expect(vyuga10.vyugaFreeze).toBe(true);
+    expect(vyuga10.periodicNova).toBeNull();
 
+    expect(deriveStats(HEROES.klyk, attrs(1, 1, 1, 3)).meleeRangeMult).toBeCloseTo(1.3);
     const klyk6 = deriveStats(HEROES.klyk, attrs(1, 1, 1, 6));
-    expect(klyk6.periodicStrike).toBeNull();
-    expect(klyk6.periodicNova).toMatchObject({ kind: 'howl', radius: 160, stunDuration: 0.6 });
+    expect(klyk6.klykMarkInterval).toBe(3);
+    expect(klyk6.klykMaxMarks).toBe(1);
+    expect(klyk6.periodicNova).toBeNull();
     const klyk10 = deriveStats(HEROES.klyk, attrs(1, 1, 1, 10));
-    expect(klyk10.periodicStrike).toBeNull();
-    expect(klyk10.periodicNova).toMatchObject({ kind: 'blood_moon', radius: 380, element: 'poison', stunDuration: 0.9 });
+    expect(klyk10.klykMarkInterval).toBe(1);
+    expect(klyk10.klykMaxMarks).toBe(3);
 
+    const molfar3 = deriveStats(HEROES.molfar, attrs(1, 1, 1, 3));
+    expect(molfar3.molfarDistanceMaxMult).toBeCloseTo(2 * 1.75);
+    expect(getHeroAbilityAt('molfar', 'arcana', 3)?.description).toContain('800');
     const molfar6 = deriveStats(HEROES.molfar, attrs(1, 1, 1, 6));
-    expect(molfar6.periodicStrike).toMatchObject({ kind: 'meteor', element: 'storm', radius: 95 });
+    expect(molfar6.molfarStormCloudInterval).toBe(5);
+    expect(molfar6.molfarStormCloudAttacks).toBe(3);
+    expect(molfar6.periodicStrike).toBeNull();
     const molfar10 = deriveStats(HEROES.molfar, attrs(1, 1, 1, 10));
-    expect(molfar10.periodicNova).toMatchObject({ kind: 'storm', element: 'storm', radius: 430 });
+    expect(molfar10.molfarStormCloudAttacks).toBe(5);
+    expect(molfar10.molfarStormCloudFollow).toBe(true);
+    expect(molfar10.periodicNova).toBeNull();
   });
 
   it('themed auras differ by hero element', () => {
