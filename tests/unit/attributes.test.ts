@@ -229,7 +229,7 @@ describe('hero-specific abilities: 105 unique abilities (21 per hero)', () => {
     expect(getNextThreshold('power', 10)).toBeNull();
     expect(getNextThreshold('element', 1)).toBe(3);
     expect(getNextThreshold('resilience', 3)).toBe(6);
-    expect(getNextHeroAbility('iskra', 'power', 5)?.ability.name).toBe('Двойная вспышка');
+    expect(getNextHeroAbility('iskra', 'power', 5)?.ability.name).toBe('Звёздный толчок');
     expect(getNextHeroAbility('iskra', 'power', 10)).toBeNull();
     expect(getNextHeroAbility('klyk', 'arcana', 5)?.ability.name).toBe('Кровавая метка');
     expect(getNextHeroAbility('iskra', 'element', 2)?.ability.name).toBe('Искра стихии');
@@ -309,6 +309,16 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
       const ability = getHeroAbilityAt('vyuga', 'vitality', threshold);
       expect(ability?.description).toContain('таяния щита «Стылой крови»');
     }
+    // Искра, Живучесть 6: замедление от критических попаданий вместо ауры
+    const iskraVitality6 = getHeroAbilityAt('iskra', 'vitality', 6);
+    expect(iskraVitality6?.name).toBe('Звёздный мороз');
+    expect(iskraVitality6?.description).toContain('замедляют врага на 30%');
+    expect(iskraVitality6?.description).toContain('на 1 с');
+    // Искра, Живучесть 10: лечение от критических попаданий вместо возрождения
+    const iskraVitality10 = getHeroAbilityAt('iskra', 'vitality', 10);
+    expect(iskraVitality10?.name).toBe('Живительный заряд');
+    expect(iskraVitality10?.description).toContain('Критические попадания исцеляют');
+    expect(iskraVitality10?.description).toContain('1 × критический урон');
   });
 
   it('applies per-point scaling for power, agility, vitality, arcana and new attributes', () => {
@@ -366,13 +376,20 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
       expect(v3.regen).toBeCloseTo(hero.id === 'vyuga' ? 1 : 0.1 + 0.24 + 1.2);
       expect(v3.aura).toBeNull();
       const v6 = deriveStats(hero, attrs(1, 1, 6, 1));
-      expect(v6.aura).not.toBeNull();
-      expect(v6.aura!.dps).toBeGreaterThan(10);
+      expect(v6.iskraCritSlow).toBe(hero.id === 'iskra');
+      if (hero.id === 'iskra') {
+        expect(v6.aura).toBeNull();
+      } else {
+        expect(v6.aura).not.toBeNull();
+        expect(v6.aura!.dps).toBeGreaterThan(10);
+      }
       expect(v6.damageTakenMult).toBeCloseTo((hero.id === 'bum' ? 0.88 : 1) * 0.85);
       const v10 = deriveStats(hero, attrs(1, 1, 10, 1));
-      expect(v10.phoenix).toBe(true);
+      expect(v10.phoenix).toBe(hero.id !== 'iskra');
+      expect(v10.iskraCritHeal).toBe(hero.id === 'iskra');
       const hpPerVitality = hero.id === 'vyuga' ? 2.5 : 10;
-      expect(v10.maxHp).toBe(Math.round((hero.baseHp + hpPerVitality * 9) * 1.25));
+      const hpMult = hero.id === 'iskra' ? 1 : 1.25;
+      expect(v10.maxHp).toBe(Math.round((hero.baseHp + hpPerVitality * 9) * hpMult));
     }
   });
 
@@ -380,6 +397,9 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     const iskraPower3 = getHeroAbilityAt('iskra', 'power', 3);
     expect(iskraPower3?.name).toBe('Звёздное пробитие');
     expect(iskraPower3?.description).toContain('пробивают +1 врага');
+    const iskraPower6 = getHeroAbilityAt('iskra', 'power', 6);
+    expect(iskraPower6?.name).toBe('Звёздный толчок');
+    expect(iskraPower6?.description).toContain('Отбрасывание болтов +80%');
     const iskraPower10 = getHeroAbilityAt('iskra', 'power', 10);
     expect(iskraPower10?.name).toBe('Звёздный натиск');
     expect(iskraPower10?.description).toContain('Урон +15%');
@@ -392,7 +412,8 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     expect(iskra3.attackSpeedMult).toBeCloseTo(1);
     expect(iskra3.critChance).toBeCloseTo(0.18);
     const iskra6 = deriveStats(HEROES.iskra, attrs(6, 1, 1, 1));
-    expect(iskra6.extraProjectiles).toBe(1);
+    expect(iskra6.extraProjectiles).toBe(0);
+    expect(iskra6.knockbackMult).toBeCloseTo(1.8 * 1.8);
     expect(iskra6.critChance).toBeCloseTo(0.18 + 0.08);
     const iskra10 = deriveStats(HEROES.iskra, attrs(10, 1, 1, 1));
     expect(iskra10.splash).toBeNull();
@@ -481,8 +502,10 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
   });
 
   it('describes the reworked agility abilities in the ability list', () => {
-    expect(getHeroAbilityAt('iskra', 'agility', 3)?.description).toContain('+1 заряд рывка');
-    expect(getHeroAbilityAt('iskra', 'agility', 3)?.description).toContain('не меняется');
+    expect(getHeroAbilityAt('iskra', 'agility', 3)?.description).toContain('дополнительный заряд рывка');
+    expect(getHeroAbilityAt('iskra', 'agility', 3)?.description).not.toContain('не меняется');
+    expect(getHeroAbilityAt('klyk', 'agility', 3)?.description).not.toContain('не меняется');
+    expect(getHeroAbilityAt('iskra', 'arcana', 6)?.description).not.toContain('след');
     expect(getHeroAbilityAt('iskra', 'agility', 6)?.description).toContain('8 последовательных болтов');
     expect(getHeroAbilityAt('iskra', 'agility', 10)?.description).toContain('16 болтов');
     expect(getHeroAbilityAt('bum', 'agility', 3)?.description).toContain('+15%');
@@ -536,7 +559,8 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     expect(deriveStats(HEROES.vyuga, attrs(1, 1, 1, 3)).vyugaFrostSlowAmp).toBe(true);
     const vyuga6 = deriveStats(HEROES.vyuga, attrs(1, 1, 1, 6));
     expect(vyuga6.vyugaBlizzard).toBe(true);
-    expect(vyuga6.vyugaBlizzardRadius).toBe(500);
+    expect(vyuga6.vyugaBlizzardRadius).toBe(250);
+    expect(vyuga6.vyugaBlizzardDamage).toBe(2);
     expect(vyuga6.periodicStrike).toBeNull();
     const vyuga10 = deriveStats(HEROES.vyuga, attrs(1, 1, 1, 10));
     expect(vyuga10.vyugaFreeze).toBe(true);
@@ -565,10 +589,12 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
   });
 
   it('themed auras differ by hero element', () => {
-    const auras = HERO_LIST.map((hero) => deriveStats(hero, attrs(1, 1, 6, 1)).aura!);
-    expect(auras.map((a) => a.element)).toEqual(['fire', 'fire', 'frost', 'poison', 'storm']);
-    expect(auras[2].slowFactor).toBeCloseTo(0.8);
-    expect(auras[2].slowDuration).toBeCloseTo(0.8);
+    const auras = HERO_LIST.filter((hero) => hero.id !== 'iskra').map(
+      (hero) => deriveStats(hero, attrs(1, 1, 6, 1)).aura!,
+    );
+    expect(auras.map((a) => a.element)).toEqual(['fire', 'frost', 'poison', 'storm']);
+    expect(auras[1].slowFactor).toBeCloseTo(0.8);
+    expect(auras[1].slowDuration).toBeCloseTo(0.8);
     expect(new Set(auras.map((a) => a.color)).size).toBeGreaterThanOrEqual(4);
   });
 
@@ -576,13 +602,25 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     // Без выбора игрока инфузии не появляются автоматически
     expect(deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 3)).weaponInfusions).toEqual([]);
 
+    // Искра: лёд отключён, огонь/гроза/яд можно выбрать дважды с повышением уровня
     const iskra3 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 3), [], { 3: 'frost' });
-    expect(iskra3.weaponInfusions).toEqual(['frost']);
-    const iskra6 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 6), [], { 3: 'frost', 6: 'fire' });
-    expect(iskra6.weaponInfusions).toEqual(['frost', 'fire']);
-    const iskra10 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 10), [], { 3: 'frost', 6: 'fire', 10: 'storm' });
-    expect(iskra10.weaponInfusions).toEqual(['frost', 'fire', 'storm']);
-    expect(iskra10.statusDurationBonus).toBeCloseTo(0.3);
+    expect(iskra3.weaponInfusions).toEqual([]);
+    expect(iskra3.iskraFireInfusionLevel).toBe(0);
+    const iskraFire1 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 3), [], { 3: 'fire' });
+    expect(iskraFire1.weaponInfusions).toEqual(['fire']);
+    expect(iskraFire1.iskraFireInfusionLevel).toBe(1);
+    const iskraFire2 = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 6), [], { 3: 'fire', 6: 'fire' });
+    expect(iskraFire2.weaponInfusions).toEqual(['fire']);
+    expect(iskraFire2.iskraFireInfusionLevel).toBe(2);
+    const iskraStorm2Poison = deriveStats(HEROES.iskra, attrs(1, 1, 1, 1, 10), [], {
+      3: 'storm',
+      6: 'storm',
+      10: 'poison',
+    });
+    expect(iskraStorm2Poison.weaponInfusions).toEqual(['storm', 'poison']);
+    expect(iskraStorm2Poison.iskraStormInfusionLevel).toBe(2);
+    expect(iskraStorm2Poison.iskraPoisonInfusionLevel).toBe(1);
+    expect(iskraStorm2Poison.statusDurationBonus).toBeCloseTo(0.3);
 
     const bum6 = deriveStats(HEROES.bum, attrs(1, 1, 1, 1, 6), [], { 3: 'poison', 6: 'storm' });
     expect(bum6.weaponInfusions).toEqual(['poison', 'storm']);
@@ -597,6 +635,10 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     expect(klykValid.weaponInfusions).toEqual(['fire', 'frost', 'storm']);
     expect(klykValid.weaponStunChance).toBeCloseTo(0.2);
     expect(klykValid.weaponStunDuration).toBeCloseTo(0.45);
+
+    const iskraElement3 = getHeroAbilityAt('iskra', 'element', 3);
+    expect(iskraElement3?.description).toContain('повышает её до 2 уровня');
+    expect(getHeroAbilityAt('iskra', 'element', 6)?.description).toContain('ту же стихию');
   });
 
   it('mages get support/control Element abilities instead of infusions', () => {
@@ -641,19 +683,33 @@ describe('derived stats: attributes, elements, infusions and hero kits', () => {
     expect(new Set(names).size).toBe(5);
   });
 
-  it('Luck thresholds give gift / haste / jackpot support pulses for every hero', () => {
+  it('Luck thresholds give Iskra heart drops / double rolls and support pulses for other heroes', () => {
     for (const hero of HERO_LIST) {
       const l3 = deriveStats(hero, attrs(1, 1, 1, 1, 1, 1, 3));
-      expect(l3.supportPulses.map((p) => p.kind)).toEqual(['gift']);
       const l6 = deriveStats(hero, attrs(1, 1, 1, 1, 1, 1, 6));
-      expect(l6.supportPulses.map((p) => p.kind)).toEqual(['gift', 'haste']);
-      const haste = l6.supportPulses.find((p) => p.kind === 'haste')!;
-      expect(haste.factor).toBeGreaterThanOrEqual(1.25);
-      expect(haste.duration).toBeGreaterThanOrEqual(3.5);
       const l10 = deriveStats(hero, attrs(1, 1, 1, 1, 1, 1, 10));
-      expect(l10.supportPulses.map((p) => p.kind)).toEqual(['gift', 'haste', 'jackpot']);
-      expect(l10.supportPulses.every((p) => p.label.length > 3 && p.color.startsWith('#'))).toBe(true);
+      if (hero.id === 'iskra') {
+        expect(l3.supportPulses).toEqual([]);
+        expect(l3.iskraHeartDropChance).toBeCloseTo(0.05);
+        expect(l6.supportPulses.map((p) => p.kind)).toEqual(['haste']);
+        expect(l10.supportPulses.map((p) => p.kind)).toEqual(['haste']);
+        expect(l10.iskraLuckyDoubleRoll).toBe(true);
+      } else {
+        expect(l3.supportPulses.map((p) => p.kind)).toEqual(['gift']);
+        expect(l6.supportPulses.map((p) => p.kind)).toEqual(['gift', 'haste']);
+        const haste = l6.supportPulses.find((p) => p.kind === 'haste')!;
+        expect(haste.factor).toBeGreaterThanOrEqual(1.25);
+        expect(haste.duration).toBeGreaterThanOrEqual(3.5);
+        expect(l10.supportPulses.map((p) => p.kind)).toEqual(['gift', 'haste', 'jackpot']);
+        expect(l10.supportPulses.every((p) => p.label.length > 3 && p.color.startsWith('#'))).toBe(true);
+        expect(l10.iskraHeartDropChance).toBe(0);
+        expect(l10.iskraLuckyDoubleRoll).toBe(false);
+      }
     }
+    expect(getHeroAbilityAt('iskra', 'luck', 3)?.name).toBe('Звёздное сердечко');
+    expect(getHeroAbilityAt('iskra', 'luck', 3)?.description).toContain('5%');
+    expect(getHeroAbilityAt('iskra', 'luck', 10)?.name).toBe('Двойная удача');
+    expect(getHeroAbilityAt('iskra', 'luck', 10)?.description).toContain('дважды');
   });
 
   it('caps status resistance, status duration and slow power', () => {

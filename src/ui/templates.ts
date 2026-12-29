@@ -595,15 +595,32 @@ function levelUpCard(heroId: HeroId, id: AttrId, index: number, value: number): 
 }
 
 export function infusionChoiceTemplate(p: InfusionChoicePayload): string {
+  const isIskra = p.ability.hero === 'iskra';
   const cards = p.choices
     .map((element, index) => {
       const el = ELEMENTS[element];
-      return `<button class="infusion-card" style="--elem-color:${el.color}" data-action="pick-infusion" data-element="${element}" aria-label="${el.name}: ${el.effect}">
+      const currentLevel = isIskra ? (p.infusionLevels?.[element] ?? 0) : 0;
+      const nextLevel = Math.min(2, currentLevel + 1);
+      let effect = el.effect;
+      let aside = '+30% урона стихией';
+      if (isIskra) {
+        if (element === 'fire') {
+          effect = nextLevel >= 2 ? 'Криты усиливают и обновляют горение.' : 'Пули получают +10% огненного урона.';
+          aside = nextLevel >= 2 ? 'Улучшение до 2 уровня' : 'Ур. 1 · +10% огня';
+        } else if (element === 'storm') {
+          effect = nextLevel >= 2 ? 'Бонус шока растёт от бонусного крит. урона Искры.' : 'Пули накладывают шок при попадании.';
+          aside = nextLevel >= 2 ? 'Улучшение до 2 уровня' : 'Ур. 1 · шок';
+        } else if (element === 'poison') {
+          effect = nextLevel >= 2 ? 'Яд может наносить критический урон.' : 'Пули получают +10% урона ядом.';
+          aside = nextLevel >= 2 ? 'Улучшение до 2 уровня' : 'Ур. 1 · +10% яда';
+        }
+      }
+      return `<button class="infusion-card" style="--elem-color:${el.color}" data-action="pick-infusion" data-element="${element}" aria-label="${el.name}: ${effect}">
         <span class="infusion-key">${index + 1}</span>
         <span class="infusion-icon">${el.icon}</span>
         <strong>${el.name}</strong>
-        <span class="infusion-effect">${el.effect}</span>
-        <small>+30% урона стихией</small>
+        <span class="infusion-effect">${effect}</span>
+        <small>${aside}</small>
       </button>`;
     })
     .join('');

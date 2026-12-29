@@ -39,6 +39,7 @@ import {
   highlight,
   inkLine,
   outlinedText,
+  drawHeart,
 } from './render/primitives';
 import { angleDiff, clamp, lerp, RNG } from './rng';
 import { drawEnemyArt } from './render/enemyArt';
@@ -91,6 +92,7 @@ import {
   minibossOrderForSeed,
   getWaveDef,
   newKindsOnWave,
+  scaleEarlySpiderWeights,
   stepWaveSpawnBudget,
   storyTimeLeft,
 } from './modes';
@@ -601,6 +603,18 @@ export class Game {
     this.emit('levelup', { level: this.player.level, choices: [...this.levelUpChoices] });
   }
 
+  /** Доступные для выбора стихийные части с учётом правил героя и уже сделанных выборов. */
+  private currentInfusionOffer(): ElementId[] {
+    const chosen = Object.values(this.player.infusionChoices);
+    if (this.hero.id === 'iskra') {
+      // Искре доступны огонь, гроза и яд; каждую стихию можно выбрать максимум дважды.
+      return (['fire', 'storm', 'poison'] as ElementId[]).filter(
+        (el) => chosen.filter((picked) => picked === el).length < 2,
+      );
+    }
+    return ELEMENT_IDS.filter((el) => !chosen.includes(el));
+  }
+
   /** Применяет выбранный атрибут, открывает пороговые способности и продолжает забег. */
   chooseAttribute(attr: AttrId): void {
     if (this.state !== 'levelup') return;
@@ -633,12 +647,17 @@ export class Game {
       // Физические герои на порогах Стихии выбирают стихийную часть оружия в отдельном окне
       if (attr === 'element' && (this.hero.id === 'iskra' || this.hero.id === 'bum' || this.hero.id === 'klyk')) {
         this.pendingInfusionThreshold = ability.threshold;
-        this.infusionOffer = ELEMENT_IDS.filter((el) => !Object.values(p.infusionChoices).includes(el));
+        this.infusionOffer = this.currentInfusionOffer();
+        const infusionLevels: Partial<Record<ElementId, number>> = {};
+        for (const picked of Object.values(p.infusionChoices)) {
+          if (picked) infusionLevels[picked] = (infusionLevels[picked] ?? 0) + 1;
+        }
         this.setState('infusion');
         this.emit('infusionChoice', {
           threshold: ability.threshold,
           ability,
           choices: [...this.infusionOffer],
+          infusionLevels,
         });
         return;
       }
@@ -685,11 +704,13 @@ export class Game {
 
     const ability = HERO_ABILITY_MAP[`${this.hero.id}:element:${threshold}`];
     if (ability) {
+      const elementCount = Object.values(p.infusionChoices).filter((el) => el === element).length;
+      const levelLabel = this.hero.id === 'iskra' && elementCount > 0 ? ` (уровень ${elementCount})` : '';
       const resolved = {
         ...ability,
-        description: `${ability.description} Выбрано: ${ELEMENTS[element].name}.`,
+        description: `${ability.description} Выбрано: ${ELEMENTS[element].name}${levelLabel}.`,
       };
-      this.pushLog(`Способность открыта: ${ability.name} (${ELEMENTS[element].name})`);
+      this.pushLog(`Способность открыта: ${ability.name} (${ELEMENTS[element].name}${levelLabel})`);
       this.emit('ability', { ability: resolved });
     }
     const color = ELEMENTS[element].color;
@@ -803,15 +824,8 @@ export class Game {
     }
     this.resolveSeparation();
 
-    // Камера: в бою с боссом кадрируем так, чтобы оба оставались в поле зрения
-    let camTX = p.x;
-    let camTY = p.y;
-    const focusEnemy = this.boss && this.boss.hp > 0 ? this.boss : this.miniboss && this.miniboss.hp > 0 ? this.miniboss : null;
-    if (focusEnemy) {
-      camTX += clamp((focusEnemy.x - p.x) * 0.3, -170, 170);
-      camTY += clamp((focusEnemy.y - p.y) * 0.35, -175, 175) - 55;
-    }
-    this.camera.follow(camTX, camTY, dt, 6);
+    // Камера всегда жёстко центрирована на главном герое.
+    this.camera.snapTo(p.x, p.y);
   }
 
   // ── Игрок ──────────────────────────────────────────────────────────────────
@@ -851,7 +865,7 @@ export class Game {
       p.x = clamp(p.x + p.dashDirX * dashSpeed * dashStep, PLAY_MIN_X, PLAY_MAX_X);
       p.y = clamp(p.y + p.dashDirY * dashSpeed * dashStep, PLAY_MIN_Y, PLAY_MAX_Y);
       p.invuln = Math.max(p.invuln, 0.12);
-      if (this.rng.chance(0.6)) {
+      if (this.chanceForPlayer(0.6)) {
         this.fx.burst(p.x, p.y + 18, 1, {
           colors: [hero.colors.accent, '#ffffff'],
           speedMin: 10,
@@ -1104,11 +1118,41 @@ export class Game {
     }
   }
 
+  /** Бонус к критическому урону от пассивки Искры (+1% за каждые 50 выстрелов). */
+  private iskraCritBonusMult(): number {
+    if (this.hero.id !== 'iskra' || !this.player) return 0;
+    return Math.floor(this.player.shotsFired / ISKRA_CRIT_SHOTS_STEP) * ISKRA_CRIT_DAMAGE_BONUS;
+  }
+
   /** Множитель критического урона с учётом пассивки Искры (+1% за каждые 50 выстрелов). */
   currentCritMult(): number {
-    const base = this.stats.critMult;
-    if (this.hero.id !== 'iskra' || !this.player) return base;
-    return base + Math.floor(this.player.shotsFired / ISKRA_CRIT_SHOTS_STEP) * ISKRA_CRIT_DAMAGE_BONUS;
+    return this.stats.critMult + this.iskraCritBonusMult();
+  }
+
+  /**
+   * Проверка шанса для полезного игроку эффекта.
+   * При Удаче 10 Искры бросок выполняется дважды и достаточно одного успеха.
+   */
+  chanceForPlayer(p: number): boolean {
+    if (this.hero?.id === 'iskra' && this.stats?.iskraLuckyDoubleRoll) {
+      const first = this.chanceForPlayer(p);
+      const second = this.chanceForPlayer(p);
+      return first || second;
+    }
+    return this.chanceForPlayer(p);
+  }
+
+  /**
+   * Проверка шанса для вредного игроку эффекта.
+   * При Удаче 10 Искры бросок выполняется дважды и нужны оба успеха.
+   */
+  chanceForEnemy(p: number): boolean {
+    if (this.hero?.id === 'iskra' && this.stats?.iskraLuckyDoubleRoll) {
+      const first = this.chanceForPlayer(p);
+      const second = this.chanceForPlayer(p);
+      return first && second;
+    }
+    return this.chanceForPlayer(p);
   }
 
   /** Данные для HUD-счётчика бонусного критического урона Искры. */
@@ -1124,37 +1168,50 @@ export class Game {
     };
   }
 
-  private spawnIskraBolt(angle: number, baseDamage: number): void {
+  /**
+   * Выпускает залп болтов Искры. Все пули одного залпа (включая пару от
+   * «Двойного выстрела») получают одинаковые свойства: крит, сверхзаряд,
+   * урон, скорость, пробивание и отбрасывание.
+   */
+  private spawnIskraBolts(angles: number[], baseDamage: number): void {
     const p = this.player;
     const hero = this.hero;
     const stats = this.stats;
-    const crit = this.rng.chance(stats.critChance);
+    const crit = this.chanceForPlayer(stats.critChance);
     const critMult = this.currentCritMult();
-    this.player.shotsFired++;
+    const firstShot = p.shotsFired + 1;
+    const lastShot = p.shotsFired + angles.length;
     const empowered =
-      stats.iskraEmpoweredShotEvery > 0 && this.player.shotsFired % stats.iskraEmpoweredShotEvery === 0;
+      stats.iskraEmpoweredShotEvery > 0 &&
+      Math.floor(lastShot / stats.iskraEmpoweredShotEvery) > Math.floor((firstShot - 1) / stats.iskraEmpoweredShotEvery);
+    p.shotsFired += angles.length;
     const speed = (hero.projectileSpeed ?? 640) * (empowered ? stats.iskraEmpoweredShotSpeedMult : 1);
     const damageMult = empowered ? stats.iskraEmpoweredShotDamageMult : 1;
-    this.spawnPlayerProjectile({
-      kind: 'bolt',
-      x: p.x + Math.cos(angle) * 24,
-      y: p.y + Math.sin(angle) * 24 - 4,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
-      radius: 8,
-      damage: baseDamage * damageMult * (crit ? critMult : 1),
-      crit,
-      empowered,
-      pierce: empowered ? Number.POSITIVE_INFINITY : stats.pierce,
-      knockback: 95 * stats.knockbackMult,
-      splashOnHit: stats.splash !== null,
-      color: empowered ? '#fff6c9' : crit ? '#fff1a8' : '#ffd15c',
-      life: 1.15,
-      fromHero: true,
-      source: 'weapon',
-      element: hero.element,
-      infusions: stats.weaponInfusions,
-    });
+    const damage = baseDamage * damageMult * (crit ? critMult : 1);
+    const pierce = empowered ? Number.POSITIVE_INFINITY : stats.pierce;
+    const color = empowered ? '#fff6c9' : crit ? '#fff1a8' : '#ffd15c';
+    for (const angle of angles) {
+      this.spawnPlayerProjectile({
+        kind: 'bolt',
+        x: p.x + Math.cos(angle) * 24,
+        y: p.y + Math.sin(angle) * 24 - 4,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        radius: 8,
+        damage,
+        crit,
+        empowered,
+        pierce,
+        knockback: 95 * stats.knockbackMult,
+        splashOnHit: stats.splash !== null,
+        color,
+        life: 1.15,
+        fromHero: true,
+        source: 'weapon',
+        element: hero.element,
+        infusions: stats.weaponInfusions,
+      });
+    }
   }
 
   /** Последовательные выстрелы кругового залпа Искры. */
@@ -1168,7 +1225,7 @@ export class Game {
       q.timer -= dt;
       while (q.timer <= 0 && q.fired < q.total) {
         const angle = q.startAngle + (q.fired / q.total) * Math.PI * 2;
-        this.spawnIskraBolt(angle, baseDamage);
+        this.spawnIskraBolts([angle], baseDamage);
         this.fx.burst(p.x + Math.cos(angle) * 26, p.y + Math.sin(angle) * 26 - 4, 3, {
           colors: ['#ffd15c', '#ffe27a', '#ffffff'],
           speedMin: 20,
@@ -1324,7 +1381,7 @@ export class Game {
       if (d > range + enemy.radius) continue;
       const a = Math.atan2(enemy.y - p.y, enemy.x - p.x);
       if (Math.abs(angleDiff(angle, a)) > arc / 2 && d > enemy.radius) continue;
-      const crit = this.rng.chance(stats.critChance);
+      const crit = this.chanceForPlayer(stats.critChance);
       this.damageEnemy(enemy, baseDamage * KLYK_DASH_SLASH_DAMAGE_MULT * (crit ? critMult : 1), p.x, p.y, {
         source: 'weapon',
         element: hero.element,
@@ -1395,7 +1452,7 @@ export class Game {
     for (const enemy of [...this.enemies]) {
       if (enemy.hp <= 0 || enemy.intangible) continue;
       if (distanceToSegment(enemy.x, enemy.y, line.x1, line.y1, line.x2, line.y2) > line.radius + enemy.radius) continue;
-      const crit = this.rng.chance(stats.critChance);
+      const crit = this.chanceForPlayer(stats.critChance);
       this.damageEnemy(enemy, baseDamage * (crit ? critMult : 1), originX, originY, {
         source: 'weapon',
         element: hero.element,
@@ -1536,7 +1593,7 @@ export class Game {
     // основная — полный радиус атаки, каждая следующая — на 22% меньше.
     for (let i = 0; i < arcs; i++) {
       const radius = range * Math.max(0.45, 1 - i * 0.22);
-      const crit = this.rng.chance(stats.critChance);
+      const crit = this.chanceForPlayer(stats.critChance);
       const hitDamage = baseDamage * (crit ? critMult : 1);
       this.fx.slash(originX, originY - 6, angle, radius, arc, color, 1, 0.24);
       for (const enemy of this.enemies) {
@@ -1614,11 +1671,12 @@ export class Game {
     switch (hero.attackType) {
       case 'bolt': {
         let count = 1 + stats.extraProjectiles;
-        if (stats.iskraDoubleShotChance > 0 && this.rng.chance(stats.iskraDoubleShotChance)) count += 1;
-        for (let i = 0; i < count; i++) {
-          const angle = targetAngle + (count > 1 ? (i - (count - 1) / 2) * 0.12 : 0);
-          this.spawnIskraBolt(angle, baseDamage);
-        }
+        if (stats.iskraDoubleShotChance > 0 && this.chanceForPlayer(stats.iskraDoubleShotChance)) count += 1;
+        const angles = Array.from(
+          { length: count },
+          (_, i) => targetAngle + (count > 1 ? (i - (count - 1) / 2) * 0.12 : 0),
+        );
+        this.spawnIskraBolts(angles, baseDamage);
         this.fx.burst(p.x + Math.cos(targetAngle) * 32, p.y + Math.sin(targetAngle) * 32 - 4, 4, {
           colors: [hero.elementColor, '#ffe27a', '#ffffff'],
           speedMin: 30,
@@ -1639,7 +1697,7 @@ export class Game {
         const slowFactor = clamp(0.7 - stats.slowPower, 0.35, 0.9);
         for (let i = 0; i < count; i++) {
           const angle = targetAngle + (i - (count - 1) / 2) * spread;
-          const crit = this.rng.chance(stats.critChance);
+          const crit = this.chanceForPlayer(stats.critChance);
           this.spawnPlayerProjectile({
             kind: 'shard',
             x: p.x + Math.cos(angle) * 22,
@@ -1715,8 +1773,8 @@ export class Game {
           hit.add(current.id);
           this.fx.lightning(fxX, fxY, current.x, current.y - 6, '#ffe27a', 5.5, 0.2);
           this.fx.lightning(fxX, fxY, current.x, current.y - 6, '#8fe9ff', 2.5, 0.16);
-          const crit = this.rng.chance(stats.critChance);
-          const stun = stats.chainStunAll > 0 ? stats.chainStunAll : this.rng.chance(0.25) ? 0.5 : 0;
+          const crit = this.chanceForPlayer(stats.critChance);
+          const stun = stats.chainStunAll > 0 ? stats.chainStunAll : this.chanceForPlayer(0.25) ? 0.5 : 0;
           this.damageEnemy(current, dmg * (crit ? critMult : 1), fxX, fxY, {
             source: 'weapon',
             element: hero.element,
@@ -2008,7 +2066,7 @@ export class Game {
       p.dashTime = 0;
       p.invuln = Math.max(p.invuln, 0.15);
       p.animTime += dt;
-      if (this.rng.chance(0.35)) {
+      if (this.chanceForPlayer(0.35)) {
         this.fx.burst(p.x - car.dirX * 22, p.y + 16, 1, {
           colors: ['#7b6a5a', '#ffb347', '#ff8a3d'],
           speedMin: 20,
@@ -2864,17 +2922,40 @@ export class Game {
         primaryPart = 0;
       }
       amount += primaryPart;
-      // Дополнительные стихии оружия: каждая добавляет 30% базового урона своей стихией
-      for (const inf of infusions) {
-        let part = rawDamage * INFUSION_DAMAGE_FRACTION;
-        part *= this.stats.elementMult[inf] ?? 1;
-        part *= clamp(1 - (enemy.resist?.[inf] ?? 0), 0.2, 2.0);
-        if (inf === 'frost') part *= frostSlowAmp;
-        portions.set(inf, (portions.get(inf) ?? 0) + part);
-        amount += part;
+      if (this.hero.id === 'iskra' && opts.source === 'weapon') {
+        // Стихийные части Искры: огонь и яд дают +10% базового урона своей стихией;
+        // гроза не добавляет урон, а накладывает шок (обрабатывается ниже).
+        if (this.stats.iskraFireInfusionLevel > 0) {
+          let part = rawDamage * 0.1;
+          part *= this.stats.elementMult.fire ?? 1;
+          part *= clamp(1 - (enemy.resist?.fire ?? 0), 0.2, 2.0);
+          portions.set('fire', part);
+          amount += part;
+        }
+        if (this.stats.iskraPoisonInfusionLevel > 0 && !enemy.poisonImmune) {
+          let part = rawDamage * 0.1;
+          part *= this.stats.elementMult.poison ?? 1;
+          part *= clamp(1 - (enemy.resist?.poison ?? 0), 0.2, 2.0);
+          portions.set('poison', part);
+          amount += part;
+        }
+      } else {
+        // Дополнительные стихии оружия остальных героев: каждая добавляет 30% базового урона своей стихией
+        for (const inf of infusions) {
+          let part = rawDamage * INFUSION_DAMAGE_FRACTION;
+          part *= this.stats.elementMult[inf] ?? 1;
+          part *= clamp(1 - (enemy.resist?.[inf] ?? 0), 0.2, 2.0);
+          if (inf === 'frost') part *= frostSlowAmp;
+          portions.set(inf, (portions.get(inf) ?? 0) + part);
+          amount += part;
+        }
       }
       if (amount <= 0) return 0;
-      if (this.time < enemy.shockUntil) amount *= 1.12;
+      if (this.time < enemy.shockUntil) {
+        const iskraShockBonus =
+          this.hero.id === 'iskra' && this.stats.iskraStormInfusionLevel >= 2 ? this.iskraCritBonusMult() : 0;
+        amount *= 1.12 + iskraShockBonus;
+      }
       // Пассивка Вьюги: замедленные враги получают +18% урона
       if (opts.source === 'weapon' && this.hero.id === 'vyuga' && this.time < enemy.slowUntil) {
         amount *= 1.18;
@@ -2899,7 +2980,7 @@ export class Game {
         this.stats.iskraFullHpBonusPct > 0 &&
         targetWasFullHp &&
         opts.source === 'weapon' &&
-        this.rng.chance(this.stats.iskraFullHpBonusChance)
+        this.chanceForPlayer(this.stats.iskraFullHpBonusChance)
       ) {
         let bonus = enemy.maxHp * this.stats.iskraFullHpBonusPct;
         if (opts.crit) bonus *= this.currentCritMult();
@@ -2959,6 +3040,15 @@ export class Game {
       const direct = opts.source === 'weapon' || opts.source === 'bladestorm' || opts.source === 'shatter';
       this.player.hp = Math.min(this.stats.maxHp, this.player.hp + dealt * this.stats.lifesteal * (direct ? 1 : 0.5));
     }
+    // Искра (Живучесть 6): критические попадания замедляют цель на 30% на 1 с
+    if (this.hero.id === 'iskra' && this.stats.iskraCritSlow && opts.crit && !opts.dot && dealt > 0) {
+      this.applySlowToEnemy(enemy, 0.7, 1 * (1 + this.stats.statusDurationBonus));
+    }
+    // Искра (Живучесть 10): критические попадания исцеляют на 1 × критический урон
+    if (this.hero.id === 'iskra' && this.stats.iskraCritHeal && opts.crit && !opts.dot && dealt > 0 && this.player.hp > 0) {
+      const heal = this.currentCritMult();
+      this.player.hp = Math.min(this.stats.maxHp, this.player.hp + heal);
+    }
 
     // Отбрасывание
     const kb = opts.dot ? 0 : (opts.knockback ?? 0) * (opts.source === 'weapon' ? 1 : 0.35);
@@ -2985,9 +3075,21 @@ export class Game {
           enemy.burnDps = 0;
           enemy.burnTriggerDps = 0;
         }
+        const iskraCritBurnUpgrade =
+          this.hero.id === 'iskra' &&
+          opts.source === 'weapon' &&
+          opts.crit &&
+          this.stats.iskraFireInfusionLevel >= 2;
+        if (iskraCritBurnUpgrade) {
+          // Критическое попадание Искры с огненной частью 2 уровня:
+          // добавляет новый урон горения к текущему и обновляет его таймер.
+          enemy.burnDps += pendingBurn.dps;
+          enemy.burnTriggerDps += pendingBurn.triggerDps;
+        } else {
+          enemy.burnDps = Math.max(enemy.burnDps, pendingBurn.dps);
+          enemy.burnTriggerDps = Math.max(enemy.burnTriggerDps, pendingBurn.triggerDps);
+        }
         enemy.burnUntil = Math.max(enemy.burnUntil, this.time + pendingBurn.duration);
-        enemy.burnDps = Math.max(enemy.burnDps, pendingBurn.dps);
-        enemy.burnTriggerDps = Math.max(enemy.burnTriggerDps, pendingBurn.triggerDps);
       }
       if (pendingPoison) {
         const tickInterval = 0.5 * this.stats.poisonTickIntervalMult;
@@ -3007,22 +3109,30 @@ export class Game {
           this.applySlowToEnemy(enemy, clamp(0.86 - this.stats.slowPower, 0.4, 0.95), 1.2 * statusMul);
         }
       }
+      // Искра, Гроза 1 уровня: пули накладывают шок без дополнительной стихийной части урона
+      if (
+        this.hero.id === 'iskra' &&
+        this.stats.iskraStormInfusionLevel > 0 &&
+        opts.source === 'weapon'
+      ) {
+        enemy.shockUntil = Math.max(enemy.shockUntil, this.time + 2.0 * statusMul);
+      }
       // Шанс оглушения оружием (например, «Громовой оскал» Клыка)
-      if (opts.source === 'weapon' && this.stats.weaponStunChance > 0 && this.rng.chance(this.stats.weaponStunChance)) {
+      if (opts.source === 'weapon' && this.stats.weaponStunChance > 0 && this.chanceForPlayer(this.stats.weaponStunChance)) {
         this.applyStunToEnemy(enemy, this.stats.weaponStunDuration);
       }
     }
 
     const displayElement: ElementId = primary !== 'physical' ? primary : uniqueFirstElement(infusions);
     const elColor = ELEMENTS[displayElement].color;
-    const color = opts.color ?? (opts.crit && displayElement === 'physical' ? '#ffe27a' : elColor);
+    const color = opts.color ?? elColor;
     if (!opts.silent) {
       this.fx.floater(
         enemy.x + this.rng.range(-8, 8),
         enemy.y - enemy.radius - 6,
-        String(Math.round(amount)),
+        `${Math.round(amount)}${opts.crit ? '!' : ''}`,
         color,
-        opts.crit ? 32 : opts.size ?? 22,
+        opts.crit ? 38 : opts.size ?? 22,
         opts.crit ?? false,
       );
     }
@@ -3132,6 +3242,7 @@ export class Game {
       return;
     }
     this.kills++;
+    if (enemy.kind !== 'skeleton') this.tryDropIskraHeart(enemy.x, enemy.y);
     const isBoss = enemy.isBoss;
     const isMini = enemy.isMiniboss;
     const wasPoisoned = !enemy.poisonImmune && (this.time < enemy.poisonUntil || _opts.element === 'poison' || !!_opts.infusions?.includes('poison'));
@@ -3208,6 +3319,14 @@ export class Game {
       });
       this.toxicDepth--;
     }
+  }
+
+  /** Искра (Удача 3): шанс выронить сердечко, восполняющее 2 HP. */
+  private tryDropIskraHeart(x: number, y: number): void {
+    if (this.hero.id !== 'iskra' || this.stats.iskraHeartDropChance <= 0) return;
+    if (!this.chanceForPlayer(this.stats.iskraHeartDropChance)) return;
+    this.spawnPickup(x, y, 0, 2);
+    this.fx.ring(x, y, 30, 0.28, '#ff8fa3', 3);
   }
 
   private spawnPickup(x: number, y: number, value: number, heal: number): void {
@@ -3605,6 +3724,7 @@ export class Game {
       if (d <= p.radius + 20) {
         // Растоптали!
         this.kills++;
+        this.tryDropIskraHeart(pile.x, pile.y);
         const count = clamp(Math.round(pile.xp / 3), 1, 4);
         const value = pile.xp / count;
         for (let i = 0; i < count; i++) {
@@ -4230,7 +4350,9 @@ export class Game {
       return;
     }
     const budget: WaveSpawnBudget = { energy: this.spawnEnergy, pending: this.pendingSpawnKind };
-    const kinds = stepWaveSpawnBudget(budget, wave, dt, rateMult, this.rng, Math.min(12, capacity));
+    const pool = scaleEarlySpiderWeights(wave.pool, this.time);
+    const spawnWave = pool === wave.pool ? wave : { ...wave, pool };
+    const kinds = stepWaveSpawnBudget(budget, spawnWave, dt, rateMult, this.rng, Math.min(12, capacity));
     this.spawnEnergy = budget.energy;
     this.pendingSpawnKind = budget.pending;
     if (kinds.length === 0) return;
@@ -4541,11 +4663,22 @@ export class Game {
         enemy.poisonTick -= dt;
         if (enemy.poisonTick <= 0) {
           enemy.poisonTick = 0.5 * this.stats.poisonTickIntervalMult;
-          const poisonDamage = enemy.poisonDps * 0.5 + enemy.maxHp * this.stats.poisonMaxHpTickPct;
+          let poisonDamage = enemy.poisonDps * 0.5 + enemy.maxHp * this.stats.poisonMaxHpTickPct;
+          let poisonCrit = false;
+          // Искра, Яд 2 уровня: тики яда могут наносить критический урон
+          if (
+            this.hero.id === 'iskra' &&
+            this.stats.iskraPoisonInfusionLevel >= 2 &&
+            this.chanceForPlayer(this.stats.critChance)
+          ) {
+            poisonCrit = true;
+            poisonDamage *= this.currentCritMult();
+          }
           this.damageEnemy(enemy, poisonDamage, enemy.x, enemy.y, {
             source: 'ability',
             element: 'poison',
             dot: true,
+            crit: poisonCrit,
             color: '#c8f57a',
             size: 16,
             allowSplash: false,
@@ -4593,7 +4726,7 @@ export class Game {
               });
             }
           }
-          if (this.rng.chance(0.35) && !enemy.isBoss && !enemy.isMiniboss) enemy.knockVx -= ((p.x - enemy.x) / (d || 1)) * 90;
+          if (this.chanceForPlayer(0.35) && !enemy.isBoss && !enemy.isMiniboss) enemy.knockVx -= ((p.x - enemy.x) / (d || 1)) * 90;
         }
       }
     }
@@ -4648,12 +4781,15 @@ export class Game {
           const hitDist = pr.radius + enemy.radius;
           if (Math.hypot(enemy.x - pr.x, enemy.y - pr.y) > hitDist) continue;
           pr.hitIds.add(enemy.id);
+          // На последней цели (пробивания закончились) отбрасывание полное;
+          // если пуля проходит врага насквозь, импульс ослабляется до 60%.
+          const knockbackScale = pr.pierce > 0 ? 0.6 : 1;
           this.damageEnemy(enemy, pr.damage, pr.x - pr.vx * 0.02, pr.y - pr.vy * 0.02, {
             source: pr.source,
             element: pr.element,
             infusions: pr.infusions,
             crit: pr.crit,
-            knockback: pr.knockback,
+            knockback: pr.knockback * knockbackScale,
             slowFactor: pr.slowFactor,
             slowDuration: pr.slowDuration,
             stunDuration: pr.stunDuration,
@@ -5309,7 +5445,7 @@ export class Game {
       ctx.restore();
     }
 
-    // Метель Вьюги (Магия 6): радиус 500
+    // Метель Вьюги (Магия 6): радиус 250
     if (this.stats.vyugaBlizzard && this.player.hp > 0) {
       const p = this.player;
       ctx.save();
@@ -5739,9 +5875,8 @@ export class Game {
     if (pk.heal > 0) {
       // Зелёное сердечко-искра
       ctx.rotate(-t * 0.6);
-      fillEllipse(ctx, 0, 0, 7, 8, color, COLORS.ink, 2.4);
-      fillRoundRect(ctx, -2, -5, 4, 8, 1.5, '#ffffff');
-      fillRoundRect(ctx, -5, -2, 10, 4, 1.5, '#ffffff');
+      drawHeart(ctx, 0, 0, 9, color, COLORS.ink, 2.4);
+      highlight(ctx, -3, -3, 1.8, 1.2, -0.4, 0.65);
     } else {
       drawStar(ctx, 0, 0, pk.value > 8 ? 10 : 7.5, color, COLORS.ink, 2.2, 0);
       fillCircle(ctx, 0, 0, pk.value > 8 ? 3.5 : 2.6, '#ffffff');
@@ -6253,7 +6388,7 @@ export class Game {
         ctx.rotate(angle);
         if (pr.empowered) {
           // Тонкий длинный след за усиленной пулей
-          const trailLen = 96;
+          const trailLen = 160;
           const trail = ctx.createLinearGradient(-trailLen, 0, 4, 0);
           trail.addColorStop(0, 'rgba(255, 246, 201, 0)');
           trail.addColorStop(0.55, 'rgba(255, 226, 122, 0.45)');
@@ -7065,8 +7200,13 @@ export class Game {
       for (const threshold of [3, 6, 10]) {
         if (nextValue < threshold || oldValue >= threshold) continue;
         if (p.infusionChoices[threshold]) continue;
-        const used = new Set(Object.values(p.infusionChoices));
-        const pick = ELEMENT_IDS.find((el) => !used.has(el)) ?? ELEMENT_IDS[0];
+        const used = Object.values(p.infusionChoices);
+        const pick =
+          this.hero.id === 'iskra'
+            ? (['fire', 'storm', 'poison'] as ElementId[]).find(
+                (el) => used.filter((picked) => picked === el).length < 2,
+              ) ?? 'fire'
+            : ELEMENT_IDS.find((el) => !used.includes(el)) ?? ELEMENT_IDS[0];
         p.infusionChoices = { ...p.infusionChoices, [threshold]: pick };
       }
     }

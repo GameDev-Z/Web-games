@@ -298,7 +298,7 @@ function updateBoneBaron(game: Game, enemy: Enemy, dt: number, ang: number, d: n
     enemy.facing = la;
     enemy.x += Math.cos(la) * 480 * slow * dt;
     enemy.y += Math.sin(la) * 480 * slow * dt;
-    if (game.rng.chance(0.6)) {
+    if (game.chanceForPlayer(0.6)) {
       game.fx.burst(enemy.x - Math.cos(la) * 20, enemy.y - Math.sin(la) * 20 + 14, 1, {
         colors: ['#d9d2c0', '#ffd15c'],
         speedMin: 10,

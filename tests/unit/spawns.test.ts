@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EARLY_SPIDER_NERF_DURATION,
+  EARLY_SPIDER_WEIGHT_MULTIPLIER,
   MINIBOSS_ROTATION,
   STORY_WAVES,
   endlessUnlockedKinds,
@@ -7,6 +9,7 @@ import {
   minibossOrderForSeed,
   newKindsOnWave,
   pickWeightedEnemy,
+  scaleEarlySpiderWeights,
   stepWaveSpawnBudget,
   type WaveSpawnBudget,
 } from '../../src/game/modes';
@@ -143,6 +146,23 @@ describe('wave spawn budget', () => {
     }
     for (const kind of ENEMY_KINDS) expect(seen.has(kind)).toBe(true);
     expect(seen.size).toBe(15);
+  });
+});
+
+describe('early spider spawn weighting', () => {
+  it('reduces spider weight by 30% for the first two minutes without changing other mobs', () => {
+    const pool = STORY_WAVES[0].pool;
+    const baseSpider = pool.find((e) => e.kind === 'spider')!.weight;
+    for (const elapsed of [0, 60, EARLY_SPIDER_NERF_DURATION - 0.01]) {
+      const early = scaleEarlySpiderWeights(pool, elapsed);
+      expect(early.find((e) => e.kind === 'spider')!.weight).toBeCloseTo(baseSpider * EARLY_SPIDER_WEIGHT_MULTIPLIER);
+      for (const entry of pool) {
+        if (entry.kind === 'spider') continue;
+        expect(early.find((e) => e.kind === entry.kind)!.weight).toBe(entry.weight);
+      }
+    }
+    // После двух минут вес пауков возвращается к обычному
+    expect(scaleEarlySpiderWeights(pool, EARLY_SPIDER_NERF_DURATION)).toBe(pool);
   });
 });
 

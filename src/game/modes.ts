@@ -341,6 +341,18 @@ export interface WaveSpawnBudget {
   pending: EnemyKind | null;
 }
 
+/** Первые две минуты забега пауки появляются на 30% реже. */
+export const EARLY_SPIDER_NERF_DURATION = 120;
+export const EARLY_SPIDER_WEIGHT_MULTIPLIER = 0.7;
+
+/** Возвращает пул волны с пониженным весом пауков в течение первых двух минут. */
+export function scaleEarlySpiderWeights(pool: WaveDef['pool'], elapsedSeconds: number): WaveDef['pool'] {
+  if (elapsedSeconds >= EARLY_SPIDER_NERF_DURATION) return pool;
+  return pool.map((entry) =>
+    entry.kind === 'spider' ? { ...entry, weight: entry.weight * EARLY_SPIDER_WEIGHT_MULTIPLIER } : entry,
+  );
+}
+
 /** Взвешенный выбор вида врага из всего пула волны (без фильтра по стоимости). */
 export function pickWeightedEnemy(pool: WaveDef['pool'], rng: { next(): number }): EnemyKind {
   let total = 0;

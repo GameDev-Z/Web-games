@@ -53,16 +53,15 @@ describe('Camera', () => {
     expect(cam.viewH).toBeCloseTo(1080 / (1.28 * 0.6));
   });
 
-  it('clamps its center to arena bounds', () => {
+  it('hard-centers on the target without arena bounds clamping', () => {
     const cam = new Camera();
     cam.resize(1440, 900);
     cam.snapTo(-5000, 99999);
-    expect(cam.x).toBeGreaterThanOrEqual(cam.viewW / 2);
-    expect(cam.y).toBeLessThanOrEqual(ARENA_H - cam.viewH / 2);
+    expect(cam.x).toBe(-5000);
+    expect(cam.y).toBe(99999);
     cam.snapTo(ARENA_CX, ARENA_CY);
     expect(cam.x).toBe(ARENA_CX);
     expect(cam.y).toBe(ARENA_CY);
     expect(cam.worldToScreen(ARENA_CX, ARENA_CY)).toEqual({ x: 720, y: 450 });
-    expect(ARENA_W).toBeGreaterThan(2000);
   });
 });

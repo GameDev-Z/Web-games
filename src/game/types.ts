@@ -318,6 +318,10 @@ export interface DerivedStats {
   elementMult: Record<ElementId, number>;
   /** Стихии, добавленные к оружию способностями атрибута «Стихия» (30% урона каждая) */
   weaponInfusions: ElementId[];
+  /** Искра: уровни стихийных частей оружия (0..2) */
+  iskraFireInfusionLevel: number;
+  iskraStormInfusionLevel: number;
+  iskraPoisonInfusionLevel: number;
   /** Увеличение длительности горения/яда/шока/замедления (доля) */
   statusDurationBonus: number;
   /** Оглушение врагов взрывами бомб, с */
@@ -413,6 +417,14 @@ export interface DerivedStats {
   lifesteal: number;
   slowPower: number;
   phoenix: boolean;
+  /** Искра, Живучесть 6: критические попадания замедляют цель */
+  iskraCritSlow: boolean;
+  /** Искра, Живучесть 10: критические попадания восстанавливают здоровье */
+  iskraCritHeal: boolean;
+  /** Искра, Удача 3: шанс выпадения сердечка с врага */
+  iskraHeartDropChance: number;
+  /** Искра, Удача 10: все проверки шанса выполняются дважды в пользу игрока */
+  iskraLuckyDoubleRoll: boolean;
   // Поля, подключаемые артефактами (ветка artifacts)
   executeThreshold: number;
   executeBonus: number;
@@ -949,6 +961,8 @@ export interface InfusionChoicePayload {
   threshold: number;
   ability: AbilityDef;
   choices: ElementId[];
+  /** Сколько раз уже выбрана каждая стихия (для отображения уровня) */
+  infusionLevels?: Partial<Record<ElementId, number>>;
 }
 
 export interface GameEvents {

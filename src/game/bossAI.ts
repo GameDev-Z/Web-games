@@ -148,7 +148,7 @@ export function updateBossAI(game: Game, enemy: Enemy, dt: number): void {
       const chargeSpeed = 560 * (slow < 1 ? 0.75 : 1);
       enemy.x += Math.cos(la) * chargeSpeed * dt;
       enemy.y += Math.sin(la) * chargeSpeed * dt;
-      if (game.rng.chance(0.7)) {
+      if (game.chanceForPlayer(0.7)) {
         game.fx.burst(enemy.x - Math.cos(la) * 24, enemy.y - Math.sin(la) * 24 + 16, 1, {
           colors: ['#b18cff', '#ff5d73', '#3a2470'],
           speedMin: 10,

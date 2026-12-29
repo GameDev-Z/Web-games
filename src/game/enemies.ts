@@ -763,7 +763,7 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
       enemy.timer -= dt;
       if (enemy.timer <= 0) {
         enemy.timer = 0.85;
-        if (p.stunUntil > game.time && d < 500 && d > enemy.radius + p.radius + 8 && game.rng.chance(0.3)) {
+        if (p.stunUntil > game.time && d < 500 && d > enemy.radius + p.radius + 8 && game.chanceForEnemy(0.3)) {
           enemy.state = 'leap';
           enemy.timer = 0.42;
           enemy.telegraph = 0.42;
@@ -872,7 +872,7 @@ export function updateEnemyAI(game: Game, enemy: Enemy, dt: number): void {
             game.addShake(4, 0.16);
           }
         }
-        if (game.rng.chance(0.5)) {
+        if (game.chanceForPlayer(0.5)) {
           game.fx.burst(enemy.x, enemy.y + 8, 1, {
             colors: ['#e6ddc7', '#ffe27a'],
             speedMin: 5,

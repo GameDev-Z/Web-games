@@ -954,7 +954,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       const poisonCloud = gb.hazards.some((h) => h.kind === 'poison_cloud');
       const bomber = { infusions: [...gb.stats.weaponInfusions], poisonCloud, poisoned: golem.poisonUntil > gb.time };
 
-      // 4. Искра, Стойкость 3 + Удача 6: щит поглощает урон, подарок и ускорение срабатывают
+      // 4. Искра, Стойкость 3 + Удача 6: щит поглощает урон, ускорение срабатывает
       app.startRun('iskra', 'story');
       const gs = window.__game;
       gs.enemies.length = 0;
@@ -964,13 +964,13 @@ test.describe('СУМРАК — ключевые сценарии', () => {
       await new Promise((r) => setTimeout(r, 950));
       const barrierHp = gs.player.barrierHp;
       const hasteActive = gs.player.hasteUntil > gs.time;
-      const giftArrived = gs.player.xp > 0 || gs.pickups.length > 0;
+      const heartDropChance = gs.stats.iskraHeartDropChance;
       gs.player.invuln = 0;
       const hpBefore = gs.player.hp;
       gs.damagePlayer(10, 0, 0, 'physical');
       const shieldAbsorbed = gs.player.hp === hpBefore && gs.player.barrierHp < barrierHp;
 
-      return { physicalHeroElement, noBurn, fire, bomber, barrierHp, hasteActive, giftArrived, shieldAbsorbed };
+      return { physicalHeroElement, noBurn, fire, bomber, barrierHp, hasteActive, heartDropChance, shieldAbsorbed };
     }, base);
 
     expect(result.physicalHeroElement).toBe('physical');
@@ -982,7 +982,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(result.bomber.poisoned).toBe(true);
     expect(result.barrierHp).toBeGreaterThan(0);
     expect(result.hasteActive).toBe(true);
-    expect(result.giftArrived).toBe(true);
+    expect(result.heartDropChance).toBeCloseTo(0.05);
     expect(result.shieldAbsorbed).toBe(true);
   });
 
@@ -1177,7 +1177,6 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(initial.chips.map((c) => c.id).sort()).toEqual([
       'artifact:flame_heart',
       'artifact:frost_beads',
-      'iskra:luck:3',
       'iskra:resilience:3',
     ]);
     expect(new Set(initial.chips.map((c) => c.id)).size).toBe(initial.chips.length);
@@ -1671,13 +1670,13 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     });
     await expect(page.locator('.infusion-modal')).toBeVisible();
     const cards = page.locator('.infusion-card');
-    await expect(cards).toHaveCount(4);
+    await expect(cards).toHaveCount(3);
     await expect(page.locator('.infusion-cards')).toContainText('Огонь');
-    await expect(page.locator('.infusion-cards')).toContainText('Лёд');
     await expect(page.locator('.infusion-cards')).toContainText('Гроза');
     await expect(page.locator('.infusion-cards')).toContainText('Яд');
+    await expect(page.locator('.infusion-cards')).not.toContainText('Лёд');
 
-    await page.locator('.infusion-card[data-element="frost"]').click();
+    await page.locator('.infusion-card[data-element="fire"]').click();
     await expect(page.locator('.infusion-modal')).toHaveCount(0);
     const res = await page.evaluate(() => {
       const g = window.__game;
@@ -1685,12 +1684,14 @@ test.describe('СУМРАК — ключевые сценарии', () => {
         state: g.state,
         infusions: [...g.stats.weaponInfusions],
         choice: g.player.infusionChoices[3],
+        fireLevel: g.stats.iskraFireInfusionLevel,
         pending: g.player.pendingLevelUps,
       };
     });
     expect(res.state).toBe('running');
-    expect(res.infusions).toEqual(['frost']);
-    expect(res.choice).toBe('frost');
+    expect(res.infusions).toEqual(['fire']);
+    expect(res.choice).toBe('fire');
+    expect(res.fireLevel).toBe(1);
     expect(res.pending).toBe(0);
     await expect(page.locator('.toast--ability').last()).toContainText('Искра стихии');
   });

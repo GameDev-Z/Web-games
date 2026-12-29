@@ -20,27 +20,18 @@ export class Camera {
     this.zoom = clamp(Math.min(w / 1180, h / 680), 0.7, 1.28) * CAMERA_FOV_SCALE;
     this.viewW = w / this.zoom;
     this.viewH = h / this.zoom;
-    this.clampPosition();
   }
 
+  /** Жёстко центрирует камеру в указанной точке без ограничений границами арены. */
   snapTo(x: number, y: number): void {
     this.x = x;
     this.y = y;
-    this.clampPosition();
   }
 
   follow(targetX: number, targetY: number, dt: number, strength = 7): void {
     const t = 1 - Math.exp(-strength * dt);
     this.x += (targetX - this.x) * t;
     this.y += (targetY - this.y) * t;
-    this.clampPosition();
-  }
-
-  clampPosition(): void {
-    const halfW = this.viewW / 2;
-    const halfH = this.viewH / 2;
-    this.x = ARENA_W <= this.viewW * 2 ? ARENA_W / 2 : clamp(this.x, halfW + 40, ARENA_W - halfW - 40);
-    this.y = ARENA_H <= this.viewH * 2 ? ARENA_H / 2 : clamp(this.y, halfH + 40, ARENA_H - halfH - 40);
   }
 
   /** Мировой прямоугольник, попавший в кадр (с запасом). */

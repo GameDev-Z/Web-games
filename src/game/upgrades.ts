@@ -221,6 +221,9 @@ export function deriveStats(
     elementResist: 0.022 * (res - 1),
     elementMult,
     weaponInfusions: [],
+    iskraFireInfusionLevel: 0,
+    iskraStormInfusionLevel: 0,
+    iskraPoisonInfusionLevel: 0,
     statusDurationBonus: 0,
     bombStunDuration: 0,
     weaponStunChance: 0,
@@ -272,8 +275,8 @@ export function deriveStats(
     bumCarCooldown: 10,
     vyugaFrostSlowAmp: false,
     vyugaBlizzard: false,
-    vyugaBlizzardRadius: 500,
-    vyugaBlizzardDamage: 10,
+    vyugaBlizzardRadius: 250,
+    vyugaBlizzardDamage: 2,
     vyugaBlizzardSlowBonus: 0.1,
     vyugaFreeze: false,
     klykMarkInterval: 0,
@@ -288,6 +291,10 @@ export function deriveStats(
     lifesteal: hero.id === 'klyk' ? 0.1 : 0,
     slowPower: 0,
     phoenix: false,
+    iskraCritSlow: false,
+    iskraCritHeal: false,
+    iskraHeartDropChance: 0,
+    iskraLuckyDoubleRoll: false,
     executeThreshold: 0,
     executeBonus: 0,
     contactThorns: 0,
@@ -328,14 +335,14 @@ export function deriveStats(
   // ── Уникальные пороги для каждого героя ────────────────────────────────────
   switch (hero.id) {
     case 'iskra': {
-      // Сила — звёздные болты: пробитие, доп. пуля, затем урон/скорострельность/крит
+      // Сила — звёздные болты: пробитие, усиленное отбрасывание и крит, затем урон/скорострельность
       if (p >= 3) {
         stats.pierce += 1;
         stats.knockbackMult *= 1.8;
         stats.damageMult *= 1.1;
       }
       if (p >= 6) {
-        stats.extraProjectiles += 1;
+        stats.knockbackMult *= 1.8;
         stats.critChance += 0.08;
       }
       if (p >= 10) {
@@ -350,9 +357,9 @@ export function deriveStats(
         stats.phantomDash = true;
         stats.dashRingShots = 16;
       }
-      // Живучесть — солнечная аура
-      if (v >= 6) stats.aura = { radius: 95, dps: 16, element: 'fire', color: '#ff8a4c' };
-      if (v >= 10) stats.phoenix = true;
+      // Живучесть — замедление и лечение от критических попаданий
+      if (v >= 6) stats.iskraCritSlow = true;
+      if (v >= 10) stats.iskraCritHeal = true;
       // Магия — двойной выстрел, взрывающиеся криты и добивание полных целей
       if (ar >= 3) stats.iskraDoubleShotChance = 0.25;
       if (ar >= 6) {
@@ -364,13 +371,25 @@ export function deriveStats(
         stats.iskraFullHpBonusChance = 0.3;
         stats.iskraFullHpBonusPct = 0.05;
       }
-      // Стихия — игрок сам выбирает стихийные части оружия на порогах 3/6/10
-      if (el >= 3 && infusionChoices[3]) addInfusion(infusionChoices[3]);
-      if (el >= 6 && infusionChoices[6]) addInfusion(infusionChoices[6]);
-      if (el >= 10) {
-        if (infusionChoices[10]) addInfusion(infusionChoices[10]);
-        stats.statusDurationBonus += 0.3;
+      // Стихия — Искра выбирает огонь/грозу/яд; повторный выбор повышает уровень до 2
+      const iskraInfusionSelections: ElementId[] = [];
+      if (el >= 3 && infusionChoices[3]) iskraInfusionSelections.push(infusionChoices[3]);
+      if (el >= 6 && infusionChoices[6]) iskraInfusionSelections.push(infusionChoices[6]);
+      if (el >= 10 && infusionChoices[10]) iskraInfusionSelections.push(infusionChoices[10]);
+      for (const elementId of iskraInfusionSelections) {
+        if (elementId === 'fire') {
+          stats.iskraFireInfusionLevel = Math.min(2, stats.iskraFireInfusionLevel + 1);
+          addInfusion(elementId);
+        } else if (elementId === 'storm') {
+          stats.iskraStormInfusionLevel = Math.min(2, stats.iskraStormInfusionLevel + 1);
+          addInfusion(elementId);
+        } else if (elementId === 'poison') {
+          stats.iskraPoisonInfusionLevel = Math.min(2, stats.iskraPoisonInfusionLevel + 1);
+          addInfusion(elementId);
+        }
+        // Лёд для Искры пока отключён.
       }
+      if (el >= 10) stats.statusDurationBonus += 0.3;
       // Стойкость — щиты и защита от статусов
       if (res >= 3) addPulse('iskra:resilience:3', { kind: 'barrier', interval: 12, amount: 0.15, color: '#ffd15c', label: 'Искровой щит' });
       if (res >= 6) {
@@ -378,10 +397,10 @@ export function deriveStats(
         addPulse('iskra:resilience:6', { kind: 'cleanse', interval: 9, color: '#8fe0ff', label: 'Звёздная закалка' });
       }
       if (res >= 10) addPulse('iskra:resilience:10', { kind: 'barrier', interval: 16, amount: 0.32, color: '#ffb347', label: 'Солнечный бастион' });
-      // Удача — подарки, ускорение и джекпот
-      if (lk >= 3) addPulse('iskra:luck:3', { kind: 'gift', interval: 15, amount: 0.08, color: '#ffe27a', label: 'Звёздный подарок' });
+      // Удача — сердечки с врагов, ускорение и двойные проверки шанса
+      if (lk >= 3) stats.iskraHeartDropChance = 0.05;
       if (lk >= 6) addPulse('iskra:luck:6', { kind: 'haste', interval: 18, factor: 1.25, duration: 4, color: '#ffe27a', label: 'Попутный ветер' });
-      if (lk >= 10) addPulse('iskra:luck:10', { kind: 'jackpot', interval: 16, amount: 0.1, factor: 1.3, duration: 3.5, color: '#ffd15c', label: 'Падающая звезда' });
+      if (lk >= 10) stats.iskraLuckyDoubleRoll = true;
       break;
     }
 
@@ -465,8 +484,8 @@ export function deriveStats(
       if (ar >= 3) stats.vyugaFrostSlowAmp = true;
       if (ar >= 6) {
         stats.vyugaBlizzard = true;
-        stats.vyugaBlizzardRadius = 500;
-        stats.vyugaBlizzardDamage = 10;
+        stats.vyugaBlizzardRadius = 250;
+        stats.vyugaBlizzardDamage = 2;
         stats.vyugaBlizzardSlowBonus = 0.1;
       }
       if (ar >= 10) stats.vyugaFreeze = true;
