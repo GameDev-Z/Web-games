@@ -1135,11 +1135,11 @@ export class Game {
    */
   chanceForPlayer(p: number): boolean {
     if (this.hero?.id === 'iskra' && this.stats?.iskraLuckyDoubleRoll) {
-      const first = this.chanceForPlayer(p);
-      const second = this.chanceForPlayer(p);
+      const first = this.rng.chance(p);
+      const second = this.rng.chance(p);
       return first || second;
     }
-    return this.chanceForPlayer(p);
+    return this.rng.chance(p);
   }
 
   /**
@@ -1148,11 +1148,11 @@ export class Game {
    */
   chanceForEnemy(p: number): boolean {
     if (this.hero?.id === 'iskra' && this.stats?.iskraLuckyDoubleRoll) {
-      const first = this.chanceForPlayer(p);
-      const second = this.chanceForPlayer(p);
+      const first = this.rng.chance(p);
+      const second = this.rng.chance(p);
       return first && second;
     }
-    return this.chanceForPlayer(p);
+    return this.rng.chance(p);
   }
 
   /** Данные для HUD-счётчика бонусного критического урона Искры. */
