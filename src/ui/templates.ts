@@ -208,7 +208,7 @@ export function menuTemplate(p: MenuParams): string {
       </div>
     </div>
     <div class="menu-footer">
-      <span class="menu-version">СУМРАК · v1.0.3 · сделано с любовью к ночным забегам</span>
+      <span class="menu-version">СУМРАК · v1.0.4 · сделано с любовью к ночным забегам</span>
       <div class="sound-toggles">${soundButtons(p.musicEnabled, p.soundEnabled)}</div>
     </div>
   </section>`;

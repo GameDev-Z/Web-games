@@ -562,8 +562,8 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(afterFirst.artifacts).toEqual([firstArtifact]);
     expect(afterFirst.offer).toEqual([]);
     await expect(page.locator('.toast--artifact').last()).toContainText('Артефакт · награда за уровень');
-    await expect(page.locator('.toast--artifact').last()).toContainText('1/25');
-    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 1/25');
+    await expect(page.locator('.toast--artifact').last()).toContainText('1/26');
+    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 1/26');
 
     // Реликвия с минибосса лежит на земле; при подборе открывается выбор из трёх карточек
     const pickup = await page.evaluate(async () => {
@@ -598,7 +598,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(afterPickup.artifacts).toHaveLength(2);
     expect(afterPickup.artifacts).toContain(firstArtifact);
     expect(afterPickup.artifacts).toContain(secondArtifact);
-    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 2/25');
+    await expect(page.locator('.hud-artifacts')).toContainText('Артефакты 2/26');
     await expect(page.locator('.toast--artifact').last()).toContainText('добыча с минибосса');
 
     // «Второе сердце» спасает от смертельного удара
@@ -742,8 +742,8 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     expect(after.miniboss).toBeNull();
     expect(after.artifacts).toHaveLength(1);
     expect(after.artifactToasts.join(' ')).toContain('добыча с минибосса');
-    expect(after.artifactToasts.join(' ')).toContain('1/25');
-    expect(after.hudArtifacts).toContain('Артефакты 1/25');
+    expect(after.artifactToasts.join(' ')).toContain('1/26');
+    expect(after.hudArtifacts).toContain('Артефакты 1/26');
     expect(after.bossBarHidden).toBe(true);
     expect(after.state).toBe('running');
   });
@@ -1440,7 +1440,7 @@ test.describe('СУМРАК — ключевые сценарии', () => {
     await expect(page.locator('.pause-modal')).toBeVisible();
     const pauseBtn = page.locator('[data-action="pause-artifacts"]');
     await expect(pauseBtn).toBeVisible();
-    await expect(pauseBtn).toContainText('2/25');
+    await expect(pauseBtn).toContainText('2/26');
     await pauseBtn.click();
 
     await expect(page.locator('.pause-modal--artifacts')).toBeVisible();
